@@ -8,9 +8,7 @@ engine_checksum=6162664b17c04c427324c6a7e8bc988b1394f2bc6d0e65218f2f04d69877bb26
 engine_root="${NUVIO_ENGINE_ROOT:-${repository_root}/../nuvio-engine}"
 engine_framework="${engine_root}/platform/apple/NuvioEngine.xcframework"
 
-if [[ ! -f "${repository_root}/MPVKit/Package.swift" ]]; then
-    git -C "${repository_root}" submodule update --init --depth 1 MPVKit
-fi
+# MPVKit has been replaced by AetherEngine (resolved via SwiftPM).
 
 # The Usenet engine as a static library (iOS apps cannot start its Android sidecar process).
 usenet_engine_tag=usenet-ios-cbd2eff07c6471de

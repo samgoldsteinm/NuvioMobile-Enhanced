@@ -10,7 +10,7 @@ final class PlayerPictureInPictureParking {
         let route: AppRoute
         let content: UIViewController
         weak var coordinator: TabNavigationCoordinator?
-        weak var player: MPVPlayerViewController?
+        weak var player: AetherPlayerViewController?
     }
 
     weak var appCoordinator: AppNavigationCoordinator?
@@ -26,13 +26,13 @@ final class PlayerPictureInPictureParking {
 
     func isParked(_ route: AppRoute) -> Bool { parked?.route === route }
 
-    func isParked(player: MPVPlayerViewController) -> Bool {
+    func isParked(player: AetherPlayerViewController) -> Bool {
         guard let parked else { return false }
         return parked.player === player
     }
 
     @discardableResult
-    func park(player: MPVPlayerViewController) -> Bool {
+    func park(player: AetherPlayerViewController) -> Bool {
         guard parked == nil else { return false }
         var candidate: UIViewController? = player
         while let current = candidate, !(current.parent is PlayerRouteContainerViewController) {
@@ -65,7 +65,7 @@ final class PlayerPictureInPictureParking {
         return true
     }
 
-    func restore(player: MPVPlayerViewController, completion: @escaping (Bool) -> Void) -> Bool {
+    func restore(player: AetherPlayerViewController, completion: @escaping (Bool) -> Void) -> Bool {
         guard let parked, parked.player === player,
               let coordinator = parked.coordinator,
               let appCoordinator else { return false }

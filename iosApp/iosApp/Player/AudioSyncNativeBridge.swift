@@ -1,10 +1,10 @@
+import AetherLibavcodec
+import AetherLibavformat
+import AetherLibavutil
+import AetherLibswresample
 import ComposeApp
 import CryptoKit
 import Foundation
-import Libavcodec
-import Libavformat
-import Libavutil
-import Libswresample
 import Network
 import SherpaOnnxC
 
@@ -12,6 +12,10 @@ private let audioSyncSampleRate: Int32 = 16_000
 private let audioSyncNoTimestamp = Int64.min
 private let audioSyncMaxSeekMissMs: Int64 = 30_000
 private let audioSyncMinSpeedRatio = 3.0
+// Raw FFmpeg avio_alloc_context read callbacks expect AVERROR_EOF (-FFERRTAG('E','O','F',' ')), not 0.
+private let audioSyncAvErrorEOF: Int32 = -541_478_725
+private let audioSyncAvErrorIO: Int32 = -5
+private let audioSyncAvSeekSize: Int32 = 0x10000
 
 enum AudioSyncNativeRegistration {
     static func register() {
@@ -23,6 +27,7 @@ final class AudioSyncNativeBridgeImpl: NSObject, AudioSyncNativeBridge {
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "NuvioAudioSyncNetwork")
     private let pathLock = NSLock()
+    private var hasPathUpdate = false
     private var unmetered = false
 
     override init() {
@@ -30,6 +35,7 @@ final class AudioSyncNativeBridgeImpl: NSObject, AudioSyncNativeBridge {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             self.pathLock.lock()
+            self.hasPathUpdate = true
             self.unmetered = path.status == .satisfied && !path.isExpensive && !path.isConstrained
             self.pathLock.unlock()
         }
@@ -38,8 +44,14 @@ final class AudioSyncNativeBridgeImpl: NSObject, AudioSyncNativeBridge {
 
     func isNetworkUnmetered() -> Bool {
         pathLock.lock()
-        defer { pathLock.unlock() }
-        return unmetered
+        let updated = hasPathUpdate
+        let cached = unmetered
+        pathLock.unlock()
+        if updated {
+            return cached
+        }
+        let path = monitor.currentPath
+        return path.status == .satisfied && !path.isExpensive && !path.isConstrained
     }
 
     func readSpots(
@@ -98,6 +110,401 @@ final class AudioSyncNativeBridgeImpl: NSObject, AudioSyncNativeBridge {
     }
 }
 
+// MARK: - Custom AVIO byte readers (AetherLibavformat is built with --disable-network)
+
+private protocol AudioSyncByteReader: AnyObject {
+    var isSeekable: Bool { get }
+    var bytesDownloaded: Int64 { get }
+    func read(into buffer: UnsafeMutablePointer<UInt8>, maxLength: Int) -> Int32
+    func seek(offset: Int64, whence: Int32) -> Int64
+    func close()
+}
+
+private final class AudioSyncReaderBox {
+    let reader: any AudioSyncByteReader
+
+    init(_ reader: any AudioSyncByteReader) {
+        self.reader = reader
+    }
+}
+
+private func audioSyncAvioRead(
+    opaque: UnsafeMutableRawPointer?,
+    buf: UnsafeMutablePointer<UInt8>?,
+    bufSize: Int32
+) -> Int32 {
+    guard let opaque, let buf, bufSize > 0 else { return audioSyncAvErrorIO }
+    let box = Unmanaged<AudioSyncReaderBox>.fromOpaque(opaque).takeUnretainedValue()
+    return box.reader.read(into: buf, maxLength: Int(bufSize))
+}
+
+private func audioSyncAvioSeek(
+    opaque: UnsafeMutableRawPointer?,
+    offset: Int64,
+    whence: Int32
+) -> Int64 {
+    guard let opaque else { return -1 }
+    let box = Unmanaged<AudioSyncReaderBox>.fromOpaque(opaque).takeUnretainedValue()
+    return box.reader.seek(offset: offset, whence: whence)
+}
+
+private final class AudioSyncFileReader: AudioSyncByteReader {
+    private let handle: FileHandle
+    private let fileSize: Int64
+    private let isCancelled: () -> Bool
+    private var position: Int64 = 0
+    private(set) var bytesDownloaded: Int64 = 0
+
+    var isSeekable: Bool { fileSize >= 0 }
+
+    init?(path: String, isCancelled: @escaping () -> Bool) {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        self.handle = handle
+        self.fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+        self.isCancelled = isCancelled
+    }
+
+    func read(into buffer: UnsafeMutablePointer<UInt8>, maxLength: Int) -> Int32 {
+        if isCancelled() { return audioSyncAvErrorIO }
+        let data: Data
+        do {
+            data = try handle.read(upToCount: maxLength) ?? Data()
+        } catch {
+            return audioSyncAvErrorIO
+        }
+        guard !data.isEmpty else { return audioSyncAvErrorEOF }
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            buffer.update(from: base.assumingMemoryBound(to: UInt8.self), count: data.count)
+        }
+        position += Int64(data.count)
+        bytesDownloaded += Int64(data.count)
+        return Int32(data.count)
+    }
+
+    func seek(offset: Int64, whence: Int32) -> Int64 {
+        if whence & audioSyncAvSeekSize != 0 {
+            return fileSize
+        }
+        let target: Int64
+        switch whence & 0xFF {
+        case 0: target = offset // SEEK_SET
+        case 1: target = position + offset // SEEK_CUR
+        case 2:
+            guard fileSize >= 0 else { return -1 }
+            target = fileSize + offset // SEEK_END
+        default:
+            return -1
+        }
+        guard target >= 0 else { return -1 }
+        if fileSize >= 0 && target > fileSize { return -1 }
+        do {
+            try handle.seek(toOffset: UInt64(target))
+            position = target
+            return target
+        } catch {
+            return -1
+        }
+    }
+
+    func close() {
+        try? handle.close()
+    }
+}
+
+private final class AudioSyncHttpRangeReader: AudioSyncByteReader {
+    private let originalURL: String
+    private let headers: [String: String]
+    private let isCancelled: () -> Bool
+
+    private static let chunkSize: Int64 = 512 * 1024
+    private static let probeTimeout: TimeInterval = 12
+    private static let readTimeout: TimeInterval = 15
+
+    private var resolvedURL: URL?
+    private var totalSize: Int64 = -1
+    private(set) var isSeekable = false
+    private var position: Int64 = 0
+    private var bufferStart: Int64 = 0
+    private var bufferData = Data()
+    private(set) var bytesDownloaded: Int64 = 0
+
+    init(url: String, headers: [String: String], isCancelled: @escaping () -> Bool) {
+        self.originalURL = url
+        self.headers = headers
+        self.isCancelled = isCancelled
+    }
+
+    enum OpenResult {
+        case success
+        case failure(String)
+    }
+
+    func open() -> OpenResult {
+        let targetString = SeekPreviewLinkResolver.shared.directURL(for: originalURL, headers: headers) ?? originalURL
+        guard let targetURL = URL(string: targetString),
+              let scheme = targetURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return .failure("invalid media URL")
+        }
+        if SeekPreviewHlsPlaylist.looksLikeHls(url: targetURL)
+            || SeekPreviewLinkResolver.shared.contentType(for: originalURL)?.contains("mpegurl") == true {
+            return .failure("HLS audio sync unsupported")
+        }
+
+        var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.probeTimeout)
+        request.httpMethod = "GET"
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+
+        let catcher = AudioSyncProbeCatcher()
+        let session = URLSession(configuration: .ephemeral, delegate: catcher, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
+        task.resume()
+
+        let deadline = Date().addingTimeInterval(Self.probeTimeout + 2)
+        while catcher.done.wait(timeout: .now() + 0.15) == .timedOut {
+            if isCancelled() {
+                task.cancel()
+                return .failure("cancelled")
+            }
+            if Date() >= deadline {
+                task.cancel()
+                return .failure("stream probe timed out")
+            }
+        }
+
+        guard let response = catcher.response as? HTTPURLResponse else {
+            return .failure(catcher.errorText ?? "stream could not be opened")
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            return .failure("HTTP \(response.statusCode)")
+        }
+
+        resolvedURL = response.url ?? targetURL
+        if let contentType = response.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+           contentType.contains("mpegurl") {
+            return .failure("HLS audio sync unsupported")
+        }
+
+        if response.statusCode == 206 {
+            isSeekable = true
+            if let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
+               let parsedTotal = Self.parseTotalSize(fromContentRange: contentRange) {
+                totalSize = parsedTotal
+            }
+        } else {
+            if let lengthStr = response.value(forHTTPHeaderField: "Content-Length"),
+               let parsed = Int64(lengthStr), parsed >= 0 {
+                totalSize = parsed
+            }
+            let acceptRanges = response.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() ?? ""
+            isSeekable = acceptRanges.contains("bytes") && totalSize >= 0
+        }
+        guard isSeekable else {
+            return .failure("stream cannot seek")
+        }
+        return .success
+    }
+
+    func read(into buffer: UnsafeMutablePointer<UInt8>, maxLength: Int) -> Int32 {
+        if isCancelled() { return audioSyncAvErrorIO }
+        if totalSize >= 0 && position >= totalSize { return audioSyncAvErrorEOF }
+
+        let bufferEnd = bufferStart + Int64(bufferData.count)
+        if position < bufferStart || position >= bufferEnd {
+            guard fetchChunk(at: position) else {
+                if totalSize >= 0 && position >= totalSize { return audioSyncAvErrorEOF }
+                if bufferData.isEmpty && lastFetchWasEOF { return audioSyncAvErrorEOF }
+                return audioSyncAvErrorIO
+            }
+        }
+
+        let offsetInBuffer = Int(position - bufferStart)
+        let available = bufferData.count - offsetInBuffer
+        guard available > 0 else { return audioSyncAvErrorEOF }
+        let count = min(maxLength, available)
+        bufferData.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            buffer.update(from: base.advanced(by: offsetInBuffer).assumingMemoryBound(to: UInt8.self), count: count)
+        }
+        position += Int64(count)
+        return Int32(count)
+    }
+
+    func seek(offset: Int64, whence: Int32) -> Int64 {
+        if whence & audioSyncAvSeekSize != 0 {
+            return totalSize >= 0 ? totalSize : -1
+        }
+        guard isSeekable else { return -1 }
+        let target: Int64
+        switch whence & 0xFF {
+        case 0: target = offset // SEEK_SET
+        case 1: target = position + offset // SEEK_CUR
+        case 2:
+            guard totalSize >= 0 else { return -1 }
+            target = totalSize + offset // SEEK_END
+        default:
+            return -1
+        }
+        guard target >= 0 else { return -1 }
+        if totalSize >= 0 && target > totalSize { return -1 }
+        position = target
+        return target
+    }
+
+    func close() {
+        bufferData = Data()
+    }
+
+    private var lastFetchWasEOF = false
+
+    private func fetchChunk(at startOffset: Int64) -> Bool {
+        lastFetchWasEOF = false
+        guard let url = resolvedURL else { return false }
+        let endOffset: Int64
+        if totalSize > 0 {
+            guard startOffset < totalSize else {
+                lastFetchWasEOF = true
+                bufferStart = startOffset
+                bufferData = Data()
+                return false
+            }
+            endOffset = min(startOffset + Self.chunkSize - 1, totalSize - 1)
+        } else {
+            endOffset = startOffset + Self.chunkSize - 1
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.readTimeout)
+        request.httpMethod = "GET"
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        request.setValue("bytes=\(startOffset)-\(endOffset)", forHTTPHeaderField: "Range")
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = AudioSyncRangeResultBox()
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            box.set(data: data, response: response, error: error)
+            semaphore.signal()
+        }
+        task.resume()
+
+        let deadline = Date().addingTimeInterval(Self.readTimeout + 2)
+        while semaphore.wait(timeout: .now() + 0.15) == .timedOut {
+            if isCancelled() || Date() >= deadline {
+                task.cancel()
+                return false
+            }
+        }
+
+        guard let http = box.response as? HTTPURLResponse, box.error == nil else {
+            return false
+        }
+        if http.statusCode == 416 {
+            lastFetchWasEOF = true
+            bufferStart = startOffset
+            bufferData = Data()
+            return false
+        }
+        // Reject a 200 full-file body when seeking past byte 0 so non-range servers cannot stall memory.
+        if http.statusCode == 200 && startOffset > 0 {
+            return false
+        }
+        guard (200..<300).contains(http.statusCode), let data = box.data else {
+            return false
+        }
+        bytesDownloaded += Int64(data.count)
+        if data.isEmpty {
+            lastFetchWasEOF = true
+            bufferStart = startOffset
+            bufferData = Data()
+            return false
+        }
+        bufferStart = startOffset
+        bufferData = data
+        return true
+    }
+
+    private static func parseTotalSize(fromContentRange header: String) -> Int64? {
+        guard let slash = header.lastIndex(of: "/") else { return nil }
+        let tail = header[header.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+        guard tail != "*" else { return nil }
+        return Int64(tail)
+    }
+}
+
+private final class AudioSyncRangeResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    var data: Data?
+    var response: URLResponse?
+    var error: Error?
+
+    func set(data: Data?, response: URLResponse?, error: Error?) {
+        lock.lock()
+        self.data = data
+        self.response = response
+        self.error = error
+        lock.unlock()
+    }
+}
+
+private final class AudioSyncProbeCatcher: NSObject, URLSessionDataDelegate {
+    let done = DispatchSemaphore(value: 0)
+    private let stateLock = NSLock()
+    private var signalled = false
+    private var caughtResponse: URLResponse?
+    private var caughtError: String?
+
+    var response: URLResponse? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return caughtResponse
+    }
+
+    var errorText: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return caughtError
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        stateLock.lock()
+        caughtResponse = response
+        stateLock.unlock()
+        completionHandler(.cancel)
+        finish()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            stateLock.lock()
+            if caughtResponse == nil { caughtError = error.localizedDescription }
+            stateLock.unlock()
+        }
+        finish()
+    }
+
+    private func finish() {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard !signalled else { return }
+        signalled = true
+        done.signal()
+    }
+}
+
+// MARK: - Spot decoder & resampler (AetherLibav* over custom AVIO)
+
 private final class AudioSyncSpotDecoder {
     private let url: String
     private let headers: [String: String]
@@ -118,133 +525,193 @@ private final class AudioSyncSpotDecoder {
         minSpotMs: Int64,
         sink: any AudioSyncNativePcmSink
     ) -> AudioSyncNativeSpotResult {
-        var formatContext: UnsafeMutablePointer<AVFormatContext>?
-        var options: OpaquePointer?
-        let userAgent = headers.first { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame }?.value
-        let headerText = headers
-            .filter { $0.key.caseInsensitiveCompare("User-Agent") != .orderedSame }
-            .map { "\($0.key): \($0.value)\r\n" }
-            .joined()
-        if !headerText.isEmpty { av_dict_set(&options, "headers", headerText, 0) }
-        if let userAgent { av_dict_set(&options, "user_agent", userAgent, 0) }
-        av_dict_set(&options, "rw_timeout", "20000000", 0)
-        let opened = avformat_open_input(&formatContext, url, nil, &options)
-        av_dict_free(&options)
-        guard opened >= 0, let context = formatContext else {
-            return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "stream could not be opened")
-        }
-        defer { avformat_close_input(&formatContext) }
-        guard avformat_find_stream_info(context, nil) >= 0 else {
-            return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "stream info unavailable")
-        }
-        guard let streamIndex = chooseAudioStream(context),
-              let stream = context.pointee.streams[streamIndex],
-              let parameters = stream.pointee.codecpar,
-              let codec = avcodec_find_decoder(parameters.pointee.codec_id) else {
-            return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "no audio track")
-        }
-        for index in 0..<Int(context.pointee.nb_streams) where index != streamIndex {
-            context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
-        }
-        var codecContext = avcodec_alloc_context3(codec)
-        defer { avcodec_free_context(&codecContext) }
-        guard let decoder = codecContext,
-              avcodec_parameters_to_context(decoder, parameters) >= 0,
-              avcodec_open2(decoder, codec, nil) >= 0 else {
-            return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "audio decoder unavailable")
-        }
-        var packetStorage = av_packet_alloc()
-        var frameStorage = av_frame_alloc()
-        defer {
-            av_packet_free(&packetStorage)
-            av_frame_free(&frameStorage)
-        }
-        guard let packet = packetStorage, let frame = frameStorage else {
-            return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "out of memory")
-        }
-        let timeBase = stream.pointee.time_base
-        let startTimeUs: Int64 = context.pointee.start_time != audioSyncNoTimestamp
-            ? context.pointee.start_time
-            : 0
-        let startedAt = Date()
-        var sampled: Int32 = 0
-        var failure: String?
-        for (index, spotStartMs) in spotsMs.enumerated() {
-            if sink.isCancelled() || bytesRead(context) >= maxBytes { break }
-            let seekTargetUs = spotStartMs * 1_000 + startTimeUs
-            guard av_seek_frame(context, -1, seekTargetUs, AVSEEK_FLAG_BACKWARD) >= 0 else {
-                failure = "stream cannot seek"
-                break
+        let reader: any AudioSyncByteReader
+        if let parsed = URL(string: url),
+           let scheme = parsed.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            let httpReader = AudioSyncHttpRangeReader(url: url, headers: headers) { sink.isCancelled() }
+            if case .failure(let message) = httpReader.open() {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: message)
             }
-            avcodec_flush_buffers(decoder)
-            let resampler = AudioSyncResampler()
-            let spotStartBytes = bytesRead(context)
-            let share = max(0, targetBytes - spotStartBytes) / Int64(spotsMs.count - index)
-            let endUs = (spotStartMs + spotMs) * 1_000
-            var firstUs: Int64?
-            var seekMissed = false
-            while !sink.isCancelled() {
-                if av_read_frame(context, packet) < 0 { break }
-                defer { av_packet_unref(packet) }
-                guard packet.pointee.stream_index == Int32(streamIndex) else { continue }
-                let rawTime = packet.pointee.pts != audioSyncNoTimestamp ? packet.pointee.pts : packet.pointee.dts
-                guard rawTime != audioSyncNoTimestamp else { continue }
-                let timeUs = av_rescale_q(rawTime, timeBase, microseconds) - startTimeUs
-                if firstUs == nil {
-                    if abs(timeUs / 1_000 - spotStartMs) > audioSyncMaxSeekMissMs {
-                        seekMissed = true
-                        break
-                    }
-                    firstUs = timeUs
+            reader = httpReader
+        } else {
+            let path: String
+            if let parsed = URL(string: url), parsed.isFileURL {
+                path = parsed.path
+            } else {
+                path = url
+            }
+            guard let fileReader = AudioSyncFileReader(path: path, isCancelled: { sink.isCancelled() }) else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "stream could not be opened")
+            }
+            reader = fileReader
+        }
+
+        let readerBox = AudioSyncReaderBox(reader)
+        return withExtendedLifetime(readerBox) {
+            let avioBufferSize: Int32 = 64 * 1024
+            guard let avioRawBuffer = av_malloc(Int(avioBufferSize))?.assumingMemoryBound(to: UInt8.self) else {
+                reader.close()
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "out of memory")
+            }
+            let readCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UInt8>?, Int32) -> Int32 = audioSyncAvioRead
+            let seekCallback: (@convention(c) (UnsafeMutableRawPointer?, Int64, Int32) -> Int64)?
+            if reader.isSeekable {
+                seekCallback = audioSyncAvioSeek
+            } else {
+                seekCallback = nil
+            }
+            var avioContext = avio_alloc_context(
+                avioRawBuffer,
+                avioBufferSize,
+                0,
+                Unmanaged.passUnretained(readerBox).toOpaque(),
+                readCallback,
+                nil,
+                seekCallback
+            )
+            guard let io = avioContext else {
+                av_free(avioRawBuffer)
+                reader.close()
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "out of memory")
+            }
+
+            var formatContext = avformat_alloc_context()
+            guard let allocated = formatContext else {
+                if let buf = io.pointee.buffer { av_free(buf) }
+                avio_context_free(&avioContext)
+                reader.close()
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "out of memory")
+            }
+            allocated.pointee.pb = io
+            allocated.pointee.flags |= AVFMT_FLAG_CUSTOM_IO
+
+            defer {
+                if formatContext != nil {
+                    avformat_close_input(&formatContext)
                 }
-                if timeUs >= endUs { break }
-                let readBytes = bytesRead(context)
-                if readBytes >= maxBytes { break }
-                let spotBytes = readBytes - spotStartBytes
-                if spotBytes >= share && !wantsMore(
-                    spotBytes: spotBytes,
-                    readUs: timeUs - (firstUs ?? timeUs),
-                    minSpotMs: minSpotMs,
-                    downloadedBytes: readBytes,
-                    startedAt: startedAt
-                ) {
+                // Free the current buffer pointer (FFmpeg may reallocate it), never avioRawBuffer.
+                if let remainingIO = avioContext {
+                    if let buf = remainingIO.pointee.buffer {
+                        av_free(buf)
+                    }
+                    avio_context_free(&avioContext)
+                }
+                reader.close()
+            }
+
+            let opened = avformat_open_input(&formatContext, nil, nil, nil)
+            guard opened >= 0, let context = formatContext else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: reader.bytesDownloaded, failure: "stream could not be opened")
+            }
+            guard avformat_find_stream_info(context, nil) >= 0 else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: reader.bytesDownloaded, failure: "stream info unavailable")
+            }
+            guard let streamIndex = chooseAudioStream(context),
+                  let stream = context.pointee.streams[streamIndex],
+                  let parameters = stream.pointee.codecpar,
+                  let codec = avcodec_find_decoder(parameters.pointee.codec_id) else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: reader.bytesDownloaded, failure: "no audio track")
+            }
+            for index in 0..<Int(context.pointee.nb_streams) where index != streamIndex {
+                context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
+            }
+            var codecContext = avcodec_alloc_context3(codec)
+            defer { avcodec_free_context(&codecContext) }
+            guard let decoder = codecContext,
+                  avcodec_parameters_to_context(decoder, parameters) >= 0,
+                  avcodec_open2(decoder, codec, nil) >= 0 else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: reader.bytesDownloaded, failure: "audio decoder unavailable")
+            }
+            var packetStorage = av_packet_alloc()
+            var frameStorage = av_frame_alloc()
+            defer {
+                av_packet_free(&packetStorage)
+                av_frame_free(&frameStorage)
+            }
+            guard let packet = packetStorage, let frame = frameStorage else {
+                return AudioSyncNativeSpotResult(sampled: 0, bytes: reader.bytesDownloaded, failure: "out of memory")
+            }
+
+            let timeBase = stream.pointee.time_base
+            let startTimeUs: Int64 = context.pointee.start_time != audioSyncNoTimestamp
+                ? context.pointee.start_time
+                : 0
+            let startedAt = Date()
+            var sampled: Int32 = 0
+            var failure: String?
+            for (index, spotStartMs) in spotsMs.enumerated() {
+                if sink.isCancelled() || reader.bytesDownloaded >= maxBytes { break }
+                let seekTargetUs = spotStartMs * 1_000 + startTimeUs
+                guard av_seek_frame(context, -1, seekTargetUs, AVSEEK_FLAG_BACKWARD) >= 0 else {
+                    failure = "stream cannot seek"
                     break
                 }
-                decode(
-                    packet: packet,
-                    decoder: decoder,
-                    frame: frame,
-                    resampler: resampler,
-                    timeBase: timeBase,
-                    startTimeUs: startTimeUs,
-                    sink: sink
-                )
+                avcodec_flush_buffers(decoder)
+                let resampler = AudioSyncResampler()
+                let spotStartBytes = reader.bytesDownloaded
+                let share = max(0, targetBytes - spotStartBytes) / Int64(spotsMs.count - index)
+                let endUs = (spotStartMs + spotMs) * 1_000
+                var firstUs: Int64?
+                var seekMissed = false
+                while !sink.isCancelled() {
+                    if av_read_frame(context, packet) < 0 { break }
+                    defer { av_packet_unref(packet) }
+                    guard packet.pointee.stream_index == Int32(streamIndex) else { continue }
+                    let rawTime = packet.pointee.pts != audioSyncNoTimestamp ? packet.pointee.pts : packet.pointee.dts
+                    guard rawTime != audioSyncNoTimestamp else { continue }
+                    let timeUs = av_rescale_q(rawTime, timeBase, microseconds) - startTimeUs
+                    if firstUs == nil {
+                        if abs(timeUs / 1_000 - spotStartMs) > audioSyncMaxSeekMissMs {
+                            seekMissed = true
+                            break
+                        }
+                        firstUs = timeUs
+                    }
+                    if timeUs >= endUs { break }
+                    let readBytes = reader.bytesDownloaded
+                    if readBytes >= maxBytes { break }
+                    let spotBytes = readBytes - spotStartBytes
+                    if spotBytes >= share && !wantsMore(
+                        spotBytes: spotBytes,
+                        readUs: timeUs - (firstUs ?? timeUs),
+                        minSpotMs: minSpotMs,
+                        downloadedBytes: readBytes,
+                        startedAt: startedAt
+                    ) {
+                        break
+                    }
+                    decode(
+                        packet: packet,
+                        decoder: decoder,
+                        frame: frame,
+                        resampler: resampler,
+                        timeBase: timeBase,
+                        startTimeUs: startTimeUs,
+                        sink: sink
+                    )
+                }
+                if !seekMissed && !sink.isCancelled() {
+                    decode(
+                        packet: nil,
+                        decoder: decoder,
+                        frame: frame,
+                        resampler: resampler,
+                        timeBase: timeBase,
+                        startTimeUs: startTimeUs,
+                        sink: sink
+                    )
+                }
+                resampler.close()
+                if seekMissed {
+                    failure = "stream cannot seek"
+                    break
+                }
+                if firstUs != nil { sampled += 1 }
+                sink.onSpotEnd()
             }
-            if !seekMissed && !sink.isCancelled() {
-                decode(
-                    packet: nil,
-                    decoder: decoder,
-                    frame: frame,
-                    resampler: resampler,
-                    timeBase: timeBase,
-                    startTimeUs: startTimeUs,
-                    sink: sink
-                )
-            }
-            resampler.close()
-            if seekMissed {
-                failure = "stream cannot seek"
-                break
-            }
-            if firstUs != nil { sampled += 1 }
-            sink.onSpotEnd()
+            return AudioSyncNativeSpotResult(sampled: sampled, bytes: reader.bytesDownloaded, failure: failure)
         }
-        return AudioSyncNativeSpotResult(sampled: sampled, bytes: bytesRead(context), failure: failure)
-    }
-
-    private func bytesRead(_ context: UnsafeMutablePointer<AVFormatContext>) -> Int64 {
-        guard let io = context.pointee.pb else { return 0 }
-        return io.pointee.bytes_read
     }
 
     private func wantsMore(spotBytes: Int64, readUs: Int64, minSpotMs: Int64, downloadedBytes: Int64, startedAt: Date) -> Bool {

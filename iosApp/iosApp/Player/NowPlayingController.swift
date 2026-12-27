@@ -21,7 +21,7 @@ final class PlayerNowPlayingController {
         let token: Any
     }
 
-    private weak var owner: MPVPlayerViewController?
+    private weak var owner: AetherPlayerViewController?
     private var metadata = Metadata()
     private var playbackState = PlaybackState()
     private var currentArtworkImage: UIImage?
@@ -34,7 +34,7 @@ final class PlayerNowPlayingController {
     private var hasPublishedInfo = false
     private static let positionDriftToleranceMs: Double = 1_500
 
-    init(owner: MPVPlayerViewController) {
+    init(owner: AetherPlayerViewController) {
         self.owner = owner
         configureRemoteCommands()
     }

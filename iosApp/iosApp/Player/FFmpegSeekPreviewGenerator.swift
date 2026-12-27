@@ -1,56 +1,62 @@
+import AetherEngine
 import ComposeApp
 import CoreGraphics
 import Foundation
-import Libavcodec
-import Libavformat
-import Libavutil
-import Libswscale
 import UIKit
 
-// MARK: - Seek-bar preview frames (FFmpeg)
+// MARK: - Seek-bar preview frames (AetherEngine FrameExtractor)
 
-final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
+/// Seek-bar thumbnails backed by AetherEngine's `FrameExtractor` (keyframe seek, VideoToolbox decode,
+/// HDR/Dolby Vision tone-mapped to SDR stills). Progressive files (MKV/MP4/WebM/TS) are read directly
+/// with HTTP range requests. HLS playlists are not accepted by the extractor's VOD path, so for those
+/// the covering media segment is resolved from the playlist and its first keyframe is decoded instead.
+final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator, @unchecked Sendable {
     private let url: String
     private let headers: [String: String]
     private let abortFlag = SeekPreviewAbortFlag()
     private let lock = NSLock()
 
-    private var formatContext: UnsafeMutablePointer<AVFormatContext>?
-    private var codecContext: UnsafeMutablePointer<AVCodecContext>?
-    private var videoStreamIndex: Int32 = -1
+    private static let jpegQuality: CGFloat = 0.82
+    private static let decodeTimeout: TimeInterval = 20
+    private static let cleanupQueue = DispatchQueue(label: "NuvioSeekPreviewCleanup", qos: .utility)
+
+    private var extractor: FrameExtractor?
     private var didAttemptOpen = false
     private var openErrorMessage: String?
     private var lastErrorMessage: String?
-
-    private static let maxVideoPacketsPerFrame = 120
-    private static let packetsBeforeIgnoringKeyFlag = 8
-    private static let ioTimeoutMicroseconds = "10000000"
-    private static let swsBilinear: Int32 = 2
-    private static let swsColorspaceItu709: Int32 = 1
-    private static let swsColorspaceItu601: Int32 = 5
-    private static let swsColorspaceBt2020: Int32 = 9
+    private var lastTimingNote: String?
     private var videoDescription: String?
-    /// "video chip" when frames come out of VideoToolbox, "software" otherwise (set on the first picture).
-    private var decoderKind: String?
-    private var hardwareDecoderTried = false
-    private var usingHardware = false
-    private var hardwareStartError: String?
-    private var hdrLogged = false
-    private static let noPtsValue = Int64.min
+    private var usingDirectLink = false
+    private var inputURL: String?
+    private var hlsPlaylist: SeekPreviewHlsPlaylist?
+    private var hlsSegmentExtractors: [String: FrameExtractor] = [:]
+    private var hlsSegmentOrder: [String] = []
+    private static let maxCachedSegmentExtractors = 2
+    private let waitLock = NSLock()
+    private var activeWait: SeekPreviewWaitHandle?
+    private let observerLock = NSLock()
+    private var memoryWarningObserver: NSObjectProtocol?
 
     init(url: String, headers: [String: String]) {
         self.url = url
         self.headers = headers
         super.init()
+        registerMemoryWarningObserver()
     }
 
     deinit {
+        removeMemoryWarningObserver()
         releaseResources()
     }
 
     func frameJpeg(positionMs: Int64, maxWidth: Int32) -> Data? {
         lock.lock()
-        defer { lock.unlock() }
+        defer {
+            if abortFlag.isSet {
+                releaseResources()
+            }
+            lock.unlock()
+        }
         lastErrorMessage = nil
         lastTimingNote = nil
         guard !abortFlag.isSet else {
@@ -58,53 +64,56 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             return nil
         }
         let callStart = Date()
-        let opensNow = formatContext == nil
-        guard openIfNeeded(), let formatContext, let codecContext else {
+        let opensNow = !didAttemptOpen
+        guard openIfNeeded() else {
             lastErrorMessage = openErrorMessage ?? "stream could not be opened"
             return nil
         }
+        guard !abortFlag.isSet else {
+            lastErrorMessage = "cancelled"
+            return nil
+        }
         let afterOpen = Date()
-        let bytesBefore = formatContext.pointee.pb?.pointee.bytes_read ?? 0
-        let result = makeJpeg(
-            formatContext: formatContext,
-            codecContext: codecContext,
-            positionMs: positionMs,
-            maxWidth: maxWidth
-        )
-        // Per-picture timings for the debug log (connect only when it happened in this call).
-        let bytesAfter = self.formatContext?.pointee.pb?.pointee.bytes_read ?? bytesBefore
+        let width = max(16, Int(maxWidth))
+        let seconds = Double(max(0, positionMs)) / 1000.0
+
+        var image: CGImage?
+        var stepNote = "keyframe decode"
+        if let playlist = hlsPlaylist {
+            guard let (segment, extractor) = hlsExtractor(for: seconds, playlist: playlist) else {
+                lastErrorMessage = lastErrorMessage ?? "HLS segment unavailable"
+                return nil
+            }
+            guard !abortFlag.isSet else {
+                lastErrorMessage = "cancelled"
+                return nil
+            }
+            stepNote = "HLS segment #\(segment.index) keyframe decode"
+            image = runBlocking { await extractor.thumbnailOutcome(at: 0, maxWidth: width).image }
+        } else if let extractor {
+            image = runBlocking { await extractor.thumbnailOutcome(at: seconds, maxWidth: width).image }
+        }
+        let afterDecode = Date()
+        guard let image else {
+            lastErrorMessage = lastErrorMessage ?? (abortFlag.isSet ? "cancelled" : "no keyframe decoded")
+            handleDirectLinkFailure()
+            return nil
+        }
+        if videoDescription == nil {
+            videoDescription = "\(image.width)x\(image.height) preview via AetherEngine"
+                + (hlsPlaylist != nil ? " (HLS segments)" : "")
+        }
+        let data = autoreleasepool {
+            UIImage(cgImage: image).jpegData(compressionQuality: Self.jpegQuality)
+        }
         var parts: [String] = []
         if opensNow { parts.append("connect \(Self.ms(callStart, afterOpen)) ms") }
-        parts.append(contentsOf: stepTimings)
-        parts.append("\(max(0, bytesAfter - bytesBefore) / 1024) KB downloaded")
+        parts.append("\(stepNote) \(Self.ms(afterOpen, afterDecode)) ms")
+        parts.append("jpeg \(Self.ms(afterDecode, Date())) ms")
         parts.append(usingDirectLink ? "direct link" : "normal link")
         lastTimingNote = parts.joined(separator: ", ")
-        stepTimings = []
-        // A direct link can expire (signed CDN address); forget it so the next picture
-        // reopens and looks it up again instead of failing over and over.
-        if result == nil, usingDirectLink, let error = lastErrorMessage,
-           error.contains("403") || error.contains("404") || error.contains("410") {
-            InAppLogBridge.shared.warn(
-                tag: "Player/SeekPreview/Link",
-                message: "direct link stopped working (\(error)); will look it up again"
-            )
-            SeekPreviewLinkResolver.shared.forget(url)
-            releaseResources()
-            didAttemptOpen = false
-        }
-        return result
-    }
-
-    private var stepTimings: [String] = []
-    private var lastTimingNote: String?
-    /// The address actually opened (the direct server one when the link redirects there).
-    private var inputURL: String?
-    private var usingDirectLink = false
-    /// At most this much per request (instead of "the rest of the file").
-    private static let requestSizeBytes = "1048576"
-
-    private static func ms(_ from: Date, _ to: Date) -> Int {
-        Int((to.timeIntervalSince(from) * 1000).rounded())
+        if data == nil { lastErrorMessage = "frame conversion failed" }
+        return data
     }
 
     func lastTimings() -> String? {
@@ -113,58 +122,11 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         return lastTimingNote
     }
 
-    private func makeJpeg(
-        formatContext: UnsafeMutablePointer<AVFormatContext>,
-        codecContext: UnsafeMutablePointer<AVCodecContext>,
-        positionMs: Int64,
-        maxWidth: Int32
-    ) -> Data? {
-        let decodeStart = Date()
-        var decoded = decodeKeyframe(
-            formatContext: formatContext,
-            codecContext: codecContext,
-            positionMs: max(0, positionMs)
-        )
-        // If the video chip can't decode this file, switch this picture-maker to software once.
-        if decoded == nil, decoderKind == nil, usingHardware, !abortFlag.isSet {
-            let reason = lastErrorMessage ?? "no frame"
-            if openDecoder(hardware: false), let softwareContext = self.codecContext {
-                decoderKind = "software (video chip failed: \(reason))"
-                decoded = decodeKeyframe(
-                    formatContext: formatContext,
-                    codecContext: softwareContext,
-                    positionMs: max(0, positionMs)
-                )
-            }
-        }
-        let afterDecode = Date()
-        stepTimings.append("jump+read+decode \(Self.ms(decodeStart, afterDecode)) ms")
-        guard let decodedFrame = decoded else { return nil }
-        // Video-chip frames live in GPU memory; copy them out (small) before shrinking.
-        guard let frame = softwareCopy(of: decodedFrame) else {
-            var failed: UnsafeMutablePointer<AVFrame>? = decodedFrame
-            av_frame_free(&failed)
-            lastErrorMessage = lastErrorMessage ?? "video chip frame could not be copied"
-            return nil
-        }
-        let afterCopy = Date()
-        if usingHardware { stepTimings.append("copy \(Self.ms(afterDecode, afterCopy)) ms") }
-        var framePointer: UnsafeMutablePointer<AVFrame>? = frame
-        defer { av_frame_free(&framePointer) }
-        let encoded = autoreleasepool { jpegData(from: frame, maxWidth: max(16, Int(maxWidth))) }
-        stepTimings.append("shrink+jpeg \(Self.ms(afterCopy, Date())) ms")
-        guard let data = encoded else {
-            lastErrorMessage = lastErrorMessage ?? "frame conversion failed"
-            return nil
-        }
-        return data
-    }
-
     func describe() -> String? {
         lock.lock()
         defer { lock.unlock() }
         guard let videoDescription else { return nil }
-        return videoDescription + "; decoding on " + (decoderKind ?? "unknown")
+        return videoDescription + "; decoding on video chip (VideoToolbox)"
     }
 
     func lastError() -> String? {
@@ -175,441 +137,279 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
 
     func cancel() {
         abortFlag.set()
+        cancelActiveWait()
     }
 
     func close() {
         abortFlag.set()
-        lock.lock()
-        defer { lock.unlock() }
-        releaseResources()
+        removeMemoryWarningObserver()
+        cancelActiveWait()
+        if lock.try() {
+            releaseResources()
+            lock.unlock()
+        } else {
+            Self.cleanupQueue.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.releaseResources()
+                self.lock.unlock()
+            }
+        }
     }
 
     // MARK: Opening
 
     private func openIfNeeded() -> Bool {
-        if formatContext != nil, codecContext != nil { return true }
+        if extractor != nil || hlsPlaylist != nil { return true }
         if didAttemptOpen { return false }
         didAttemptOpen = true
 
-        // FFmpeg goes back to the original addon link on every jump and gets
-        // forwarded again. Ask once where the file lives and open that directly.
-        let direct = SeekPreviewLinkResolver.shared.directURL(for: url, headers: headers)
-        inputURL = direct ?? url
-        usingDirectLink = direct != nil
+        let isRemote = URL(string: url).map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
+        var address = url
+        if isRemote, let direct = SeekPreviewLinkResolver.shared.directURL(for: url, headers: headers) {
+            address = direct
+            usingDirectLink = true
+        }
+        inputURL = address
 
-        var openResult: Int32 = 0
-        var openedContext = openInput(format: nil, result: &openResult)
-        if openedContext == nil, usingDirectLink, !abortFlag.isSet {
-            InAppLogBridge.shared.warn(
-                tag: "Player/SeekPreview/Link",
-                message: "direct link didn't open (\(Self.describe(openResult))); using the normal link"
-            )
-            SeekPreviewLinkResolver.shared.forget(url)
-            inputURL = url
-            usingDirectLink = false
-            openedContext = openInput(format: nil, result: &openResult)
-        }
-        if openedContext == nil, !abortFlag.isSet, let hls = av_find_input_format("hls") {
-            openedContext = openInput(format: hls, result: &openResult)
-        }
-        guard let context = openedContext else {
-            openErrorMessage = "open failed: \(Self.describe(openResult))"
-            return false
-        }
-        var contextPointer: UnsafeMutablePointer<AVFormatContext>? = context
-
-        var streamIndex = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
-        if streamIndex < 0 || !hasDecodableParameters(context, streamIndex) {
-            _ = avformat_find_stream_info(context, nil)
-            streamIndex = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
-        }
-        guard streamIndex >= 0, let stream = context.pointee.streams[Int(streamIndex)],
-              let parameters = stream.pointee.codecpar else {
-            openErrorMessage = "no decodable video stream"
-            contextPointer = context
-            avformat_close_input(&contextPointer)
-            return false
+        let resolvedURL: URL
+        if let parsed = URL(string: address), parsed.scheme != nil {
+            resolvedURL = parsed
+        } else {
+            resolvedURL = URL(fileURLWithPath: address)
         }
 
-        for index in 0..<Int(context.pointee.nb_streams) where index != Int(streamIndex) {
-            context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
-        }
-
-        formatContext = context
-        videoStreamIndex = streamIndex
-        // Decode on the phone's video chip (VideoToolbox) — far less heat than the main
-        // processor, especially for 4K HEVC. Falls back to software if that can't be set up.
-        guard openDecoder(hardware: true) || openDecoder(hardware: false) else {
-            formatContext = nil
-            videoStreamIndex = -1
-            contextPointer = context
-            avformat_close_input(&contextPointer)
-            return false
-        }
-        let codecName = String(cString: avcodec_get_name(parameters.pointee.codec_id))
-        let transfer = parameters.pointee.color_trc
-        let hdr = transfer == AVCOL_TRC_SMPTE2084 ? "HDR10/PQ (tone-mapped)"
-            : transfer == AVCOL_TRC_ARIB_STD_B67 ? "HLG (tone-mapped)" : "SDR"
-        let dolbyVision = parameters.pointee.codec_tag == Self.fourCC("dvh1") || parameters.pointee.codec_tag == Self.fourCC("dvhe")
-        videoDescription = "\(parameters.pointee.width)x\(parameters.pointee.height) \(codecName), \(hdr)" +
-            (dolbyVision ? ", Dolby Vision (colours may be a little off)" : "") +
-            ", colour space \(parameters.pointee.color_space.rawValue)"
-        return true
-    }
-
-    /// (re)creates the video decoder, on the video chip when [hardware] is true.
-    private func openDecoder(hardware: Bool) -> Bool {
-        if codecContext != nil {
-            avcodec_free_context(&codecContext)
-            codecContext = nil
-        }
-        guard let context = formatContext,
-              let parameters = context.pointee.streams[Int(videoStreamIndex)]?.pointee.codecpar,
-              let decoder = avcodec_find_decoder(parameters.pointee.codec_id),
-              let decoderContext = avcodec_alloc_context3(decoder) else {
-            openErrorMessage = "no decodable video stream"
-            return false
-        }
-        var decoderPointer: UnsafeMutablePointer<AVCodecContext>? = decoderContext
-        guard avcodec_parameters_to_context(decoderContext, parameters) >= 0 else {
-            openErrorMessage = "decoder parameters rejected"
-            avcodec_free_context(&decoderPointer)
-            return false
-        }
-        if hardware {
-            hardwareDecoderTried = true
-            var device: UnsafeMutablePointer<AVBufferRef>?
-            let created = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nil, nil, 0)
-            guard created >= 0, device != nil else {
-                openErrorMessage = "video chip not available: \(Self.describe(created))"
-                hardwareStartError = openErrorMessage
-                avcodec_free_context(&decoderPointer)
+        if isRemote, SeekPreviewHlsPlaylist.looksLikeHls(url: resolvedURL)
+            || SeekPreviewLinkResolver.shared.contentType(for: url)?.contains("mpegurl") == true {
+            switch SeekPreviewHlsPlaylist.load(url: resolvedURL, headers: headers) {
+            case .success(let playlist):
+                hlsPlaylist = playlist
+                return true
+            case .failure(let message):
+                openErrorMessage = "HLS playlist: \(message)"
                 return false
             }
-            decoderContext.pointee.hw_device_ctx = av_buffer_ref(device)
-            av_buffer_unref(&device)
-            decoderContext.pointee.thread_count = 1
-        } else {
-            decoderContext.pointee.thread_count = 2
-            decoderContext.pointee.thread_type = FF_THREAD_SLICE
         }
-        let codecOpenResult = avcodec_open2(decoderContext, decoder, nil)
-        guard codecOpenResult >= 0 else {
-            openErrorMessage = "decoder could not be opened: \(Self.describe(codecOpenResult))"
-            avcodec_free_context(&decoderPointer)
-            return false
-        }
-        codecContext = decoderContext
-        usingHardware = hardware
+
+        extractor = FrameExtractor(url: resolvedURL, httpHeaders: isRemote ? headers : [:])
         return true
     }
 
-    /// A CPU-memory copy of [frame] when it came from the video chip (the original is freed),
-    /// otherwise [frame] itself. Also records which decoder produced the first picture.
-    private func softwareCopy(of frame: UnsafeMutablePointer<AVFrame>) -> UnsafeMutablePointer<AVFrame>? {
-        let isHardware = frame.pointee.format == AV_PIX_FMT_VIDEOTOOLBOX.rawValue
-        if decoderKind == nil {
-            if isHardware {
-                decoderKind = "video chip"
-            } else if usingHardware {
-                decoderKind = "software (video chip passed it back)"
-            } else if let hardwareStartError {
-                decoderKind = "software (\(hardwareStartError))"
-            } else {
-                decoderKind = "software"
-            }
-        }
-        guard isHardware else { return frame }
-        guard let copy = av_frame_alloc() else { return nil }
-        var copyPointer: UnsafeMutablePointer<AVFrame>? = copy
-        let result = av_hwframe_transfer_data(copy, frame, 0)
-        guard result >= 0 else {
-            lastErrorMessage = "video chip copy failed: \(Self.describe(result))"
-            av_frame_free(&copyPointer)
+    private func hlsExtractor(
+        for seconds: Double,
+        playlist: SeekPreviewHlsPlaylist
+    ) -> (SeekPreviewHlsPlaylist.Segment, FrameExtractor)? {
+        guard let segment = playlist.segment(covering: seconds) else {
+            lastErrorMessage = "no HLS segment covers \(Int(seconds)) s"
             return nil
         }
-        _ = av_frame_copy_props(copy, frame)
-        var original: UnsafeMutablePointer<AVFrame>? = frame
-        av_frame_free(&original)
-        return copy
-    }
-
-    private func openInput(
-        format: UnsafePointer<AVInputFormat>?,
-        result: inout Int32
-    ) -> UnsafeMutablePointer<AVFormatContext>? {
-        guard let context = avformat_alloc_context() else {
-            result = -12
-            return nil
-        }
-        context.pointee.interrupt_callback.callback = { opaque in
-            guard let opaque else { return 0 }
-            return Unmanaged<SeekPreviewAbortFlag>.fromOpaque(opaque).takeUnretainedValue().isSet ? 1 : 0
-        }
-        context.pointee.interrupt_callback.opaque = Unmanaged.passUnretained(abortFlag).toOpaque()
-
-        var options: OpaquePointer?
-        defer { av_dict_free(&options) }
-        _ = av_dict_set(&options, "rw_timeout", Self.ioTimeoutMicroseconds, 0)
-        // Ask for 1 MB at a time instead of "the rest of the file" (a picture needs a few
-        // hundred KB; the rest used to be streamed and thrown away), on one kept-open connection.
-        _ = av_dict_set(&options, "request_size", Self.requestSizeBytes, 0)
-        _ = av_dict_set(&options, "multiple_requests", "1", 0)
-        _ = av_dict_set(&options, "extension_picky", "0", 0)
-        _ = av_dict_set(&options, "allowed_extensions", "ALL", 0)
-        _ = av_dict_set(&options, "allowed_segment_extensions", "ALL", 0)
-        var headerLines = ""
-        for (name, value) in headers {
-            if name.caseInsensitiveCompare("User-Agent") == .orderedSame {
-                _ = av_dict_set(&options, "user_agent", value, 0)
-            } else {
-                headerLines += "\(name): \(value)\r\n"
-            }
-        }
-        if !headerLines.isEmpty {
-            _ = av_dict_set(&options, "headers", headerLines, 0)
-        }
-
-        var contextPointer: UnsafeMutablePointer<AVFormatContext>? = context
-        result = avformat_open_input(&contextPointer, inputPath(), format, &options)
-        return result >= 0 ? contextPointer : nil
-    }
-
-    private func inputPath() -> String {
-        let address = inputURL ?? url
-        if let parsed = URL(string: address), parsed.isFileURL {
-            return parsed.path
-        }
-        return address
-    }
-
-    private func hasDecodableParameters(
-        _ context: UnsafeMutablePointer<AVFormatContext>,
-        _ streamIndex: Int32
-    ) -> Bool {
-        guard let parameters = context.pointee.streams[Int(streamIndex)]?.pointee.codecpar else { return false }
-        return parameters.pointee.codec_id != AV_CODEC_ID_NONE && parameters.pointee.width > 0
-    }
-
-    // MARK: Decoding
-
-    private func decodeKeyframe(
-        formatContext: UnsafeMutablePointer<AVFormatContext>,
-        codecContext: UnsafeMutablePointer<AVCodecContext>,
-        positionMs: Int64
-    ) -> UnsafeMutablePointer<AVFrame>? {
-        guard let stream = formatContext.pointee.streams[Int(videoStreamIndex)] else { return nil }
-
-        let timeBase = stream.pointee.time_base
-        var target = av_rescale_q(positionMs, AVRational(num: 1, den: 1000), timeBase)
-        if stream.pointee.start_time != Self.noPtsValue {
-            target += stream.pointee.start_time
-        }
-        if av_seek_frame(formatContext, videoStreamIndex, target, AVSEEK_FLAG_BACKWARD) < 0 {
-            var globalTarget = positionMs * 1000
-            if formatContext.pointee.start_time != Self.noPtsValue {
-                globalTarget += formatContext.pointee.start_time
-            }
-            let globalResult = av_seek_frame(formatContext, -1, globalTarget, AVSEEK_FLAG_BACKWARD)
-            guard globalResult >= 0 else {
-                lastErrorMessage = "seek failed: \(Self.describe(globalResult))"
+        let key = segment.url.absoluteString
+        if let cached = hlsSegmentExtractors[key] { return (segment, cached) }
+        let extractor: FrameExtractor
+        if let initURL = segment.initSectionURL {
+            // fMP4 segments are only decodable with their init section in front of them.
+            guard let initData = SeekPreviewHttp.fetch(initURL, headers: headers, range: segment.initByteRange),
+                  let segmentData = SeekPreviewHttp.fetch(segment.url, headers: headers, range: segment.byteRange) else {
+                lastErrorMessage = "HLS fMP4 segment download failed"
                 return nil
             }
+            var combined = initData
+            combined.append(segmentData)
+            extractor = FrameExtractor(reader: SeekPreviewMemoryReader(data: combined), formatHint: "mp4")
+        } else if let range = segment.byteRange {
+            guard let segmentData = SeekPreviewHttp.fetch(segment.url, headers: headers, range: range) else {
+                lastErrorMessage = "HLS segment download failed"
+                return nil
+            }
+            extractor = FrameExtractor(reader: SeekPreviewMemoryReader(data: segmentData), formatHint: "mpegts")
+        } else {
+            extractor = FrameExtractor(url: segment.url, httpHeaders: headers)
         }
-        avcodec_flush_buffers(codecContext)
-
-        guard let packet = av_packet_alloc() else { return nil }
-        var packetPointer: UnsafeMutablePointer<AVPacket>? = packet
-        defer { av_packet_free(&packetPointer) }
-        guard let frame = av_frame_alloc() else { return nil }
-        var framePointer: UnsafeMutablePointer<AVFrame>? = frame
-
-        var videoPackets = 0
-        while videoPackets < Self.maxVideoPacketsPerFrame, !abortFlag.isSet {
-            let readResult = av_read_frame(formatContext, packet)
-            if readResult < 0 {
-                lastErrorMessage = "read failed: \(Self.describe(readResult))"
-                break
+        hlsSegmentExtractors[key] = extractor
+        hlsSegmentOrder.append(key)
+        while hlsSegmentOrder.count > Self.maxCachedSegmentExtractors {
+            let evicted = hlsSegmentOrder.removeFirst()
+            if let old = hlsSegmentExtractors.removeValue(forKey: evicted) {
+                Task { await old.shutdown() }
             }
-            defer { av_packet_unref(packet) }
-            guard packet.pointee.stream_index == videoStreamIndex else { continue }
-            videoPackets += 1
-            let isKeyframe = packet.pointee.flags & AV_PKT_FLAG_KEY != 0
-            if !isKeyframe, videoPackets < Self.packetsBeforeIgnoringKeyFlag { continue }
+        }
+        return (segment, extractor)
+    }
 
-            _ = avcodec_send_packet(codecContext, packet)
-            if avcodec_receive_frame(codecContext, frame) >= 0 {
-                return frame
-            }
-            _ = avcodec_send_packet(codecContext, nil)
-            let drainResult = avcodec_receive_frame(codecContext, frame)
-            if drainResult >= 0 {
-                return frame
-            }
-            lastErrorMessage = "decoder produced no frame: \(Self.describe(drainResult))"
-            break
+    // MARK: Helpers
+
+    private func runBlocking(_ work: @escaping @Sendable () async -> CGImage?) -> CGImage? {
+        guard !abortFlag.isSet else { return nil }
+        let waitHandle = SeekPreviewWaitHandle()
+        let box = SeekPreviewImageBox()
+        setActiveWait(waitHandle)
+        defer { setActiveWait(nil) }
+        if abortFlag.isSet {
+            return nil
+        }
+        let task = Task<CGImage?, Never> {
+            let image = await work()
+            box.set(image)
+            waitHandle.finish()
+            return image
+        }
+        waitHandle.attach(task)
+        if waitHandle.wait(timeout: .now() + Self.decodeTimeout) == .timedOut {
+            waitHandle.cancel()
+            lastErrorMessage = "timed out after \(Int(Self.decodeTimeout)) s"
+            return nil
         }
         if abortFlag.isSet {
-            lastErrorMessage = "cancelled"
-        } else if videoPackets >= Self.maxVideoPacketsPerFrame {
-            lastErrorMessage = "no keyframe within \(videoPackets) packets"
-        }
-        av_frame_free(&framePointer)
-        return nil
-    }
-
-    private static func describe(_ code: Int32) -> String {
-        var buffer = [CChar](repeating: 0, count: 128)
-        _ = av_strerror(code, &buffer, buffer.count)
-        return "\(String(cString: buffer)) (\(code))"
-    }
-
-    // MARK: Conversion
-
-    private func jpegData(from frame: UnsafeMutablePointer<AVFrame>, maxWidth: Int) -> Data? {
-        let sourceWidth = frame.pointee.width
-        let sourceHeight = frame.pointee.height
-        guard sourceWidth > 0, sourceHeight > 0 else { return nil }
-
-        var displayWidth = Double(sourceWidth)
-        let sampleAspect = frame.pointee.sample_aspect_ratio
-        if sampleAspect.num > 0, sampleAspect.den > 0 {
-            displayWidth *= Double(sampleAspect.num) / Double(sampleAspect.den)
-        }
-        let scale = min(1.0, Double(maxWidth) / displayWidth)
-        let targetWidth = max(2, Int32((displayWidth * scale).rounded()) & ~1)
-        let targetHeight = max(2, Int32((Double(sourceHeight) * scale).rounded()) & ~1)
-
-        guard let scaler = sws_getContext(
-            sourceWidth,
-            sourceHeight,
-            AVPixelFormat(rawValue: frame.pointee.format),
-            targetWidth,
-            targetHeight,
-            AV_PIX_FMT_BGRA,
-            Self.swsBilinear,
-            nil,
-            nil,
-            nil
-        ) else {
-            lastErrorMessage = "unsupported pixel format \(frame.pointee.format)"
             return nil
         }
-        defer { sws_freeContext(scaler) }
-
-        let wideGamut = frame.pointee.colorspace == AVCOL_SPC_BT2020_NCL || frame.pointee.colorspace == AVCOL_SPC_BT2020_CL
-        let colorspace = wideGamut ? Self.swsColorspaceBt2020
-            : (sourceHeight >= 720 ? Self.swsColorspaceItu709 : Self.swsColorspaceItu601)
-        if let coefficients = sws_getCoefficients(colorspace) {
-            let fullRange: Int32 = frame.pointee.color_range == AVCOL_RANGE_JPEG ? 1 : 0
-            _ = sws_setColorspaceDetails(scaler, coefficients, fullRange, coefficients, 1, 0, 1 << 16, 1 << 16)
-        }
-
-        guard let output = av_frame_alloc() else { return nil }
-        var outputPointer: UnsafeMutablePointer<AVFrame>? = output
-        defer { av_frame_free(&outputPointer) }
-        output.pointee.width = targetWidth
-        output.pointee.height = targetHeight
-        output.pointee.format = AV_PIX_FMT_BGRA.rawValue
-        guard av_frame_get_buffer(output, 0) >= 0 else { return nil }
-        let scaleResult = sws_scale_frame(scaler, output, frame)
-        guard scaleResult >= 0, let pixels = output.pointee.data.0 else {
-            lastErrorMessage = "scaling failed: \(Self.describe(scaleResult))"
-            return nil
-        }
-
-        // HDR (PQ / HLG) frames look grey and washed out as plain 8-bit; map them to normal
-        // brightness and contrast, like the picture on screen.
-        let transfer = frame.pointee.color_trc
-        if transfer == AVCOL_TRC_SMPTE2084 || transfer == AVCOL_TRC_ARIB_STD_B67 {
-            Self.applyTable(
-                pixels,
-                width: Int(targetWidth),
-                height: Int(targetHeight),
-                stride: Int(output.pointee.linesize.0),
-                table: transfer == AVCOL_TRC_SMPTE2084 ? Self.pqTable : Self.hlgTable
-            )
-        }
-
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let bitmapContext = CGContext(
-            data: pixels,
-            width: Int(targetWidth),
-            height: Int(targetHeight),
-            bitsPerComponent: 8,
-            bytesPerRow: Int(output.pointee.linesize.0),
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: bitmapInfo
-        ), let image = bitmapContext.makeImage() else { return nil }
-        return UIImage(cgImage: image).jpegData(compressionQuality: 0.82)
+        return box.get()
     }
 
-    // MARK: HDR to normal
-
-    private static func fourCC(_ code: String) -> UInt32 {
-        var value: UInt32 = 0
-        for (index, byte) in code.utf8.prefix(4).enumerated() {
-            value |= UInt32(byte) << (8 * UInt32(index))
-        }
-        return value
+    private func setActiveWait(_ handle: SeekPreviewWaitHandle?) {
+        waitLock.lock()
+        activeWait = handle
+        waitLock.unlock()
     }
 
-    /// Per-channel table: HDR signal (0-255) -> light -> tone-mapped -> normal gamma (0-255).
-    private static func makeTable(_ toLight: (Double) -> Double) -> [UInt8] {
-        let peak = 1000.0 / 203.0 // 1000-nit highlights, 203-nit reference white
-        return (0..<256).map { level in
-            let light = max(0, toLight(Double(level) / 255.0))
-            let mapped = light * (1 + light / (peak * peak)) / (1 + light) // extended Reinhard
-            let encoded = pow(min(1, max(0, mapped)), 1 / 2.2)
-            return UInt8(min(255, max(0, (encoded * 255).rounded())))
+    private func cancelActiveWait() {
+        waitLock.lock()
+        let handle = activeWait
+        waitLock.unlock()
+        handle?.cancel()
+    }
+
+    private func registerMemoryWarningObserver() {
+        let token = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleMemoryWarning()
+        }
+        observerLock.lock()
+        memoryWarningObserver = token
+        observerLock.unlock()
+    }
+
+    private func removeMemoryWarningObserver() {
+        observerLock.lock()
+        let token = memoryWarningObserver
+        memoryWarningObserver = nil
+        observerLock.unlock()
+        if let token {
+            NotificationCenter.default.removeObserver(token)
         }
     }
 
-    private static let pqTable: [UInt8] = makeTable { signal in
-        let m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0
-        let c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0, c3 = 2392.0 / 4096.0 * 32.0
-        let p = pow(signal, 1 / m2)
-        let nits = pow(max(p - c1, 0) / (c2 - c3 * p), 1 / m1) * 10000
-        return nits / 203
-    }
-
-    private static let hlgTable: [UInt8] = makeTable { signal in
-        let a = 0.17883277, b = 0.28466892, c = 0.55991073
-        let scene = signal <= 0.5 ? signal * signal / 3 : (exp((signal - c) / a) + b) / 12
-        return pow(scene, 1.2) * 1000 / 203
-    }
-
-    private static func applyTable(
-        _ base: UnsafeMutablePointer<UInt8>,
-        width: Int,
-        height: Int,
-        stride: Int,
-        table: [UInt8]
-    ) {
-        table.withUnsafeBufferPointer { lookup in
-            for row in 0..<height {
-                let line = base + row * stride
-                for column in 0..<width {
-                    let pixel = line + column * 4
-                    pixel[0] = lookup[Int(pixel[0])]
-                    pixel[1] = lookup[Int(pixel[1])]
-                    pixel[2] = lookup[Int(pixel[2])]
-                }
+    private func handleMemoryWarning() {
+        if lock.try() {
+            flushCachesLocked()
+            lock.unlock()
+        } else {
+            Self.cleanupQueue.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.flushCachesLocked()
+                self.lock.unlock()
             }
         }
     }
 
-    // MARK: Teardown
+    private func flushCachesLocked() {
+        if abortFlag.isSet {
+            releaseResources()
+            return
+        }
+        let extractors = Array(hlsSegmentExtractors.values) + (extractor.map { [$0] } ?? [])
+        hlsSegmentExtractors = [:]
+        hlsSegmentOrder = []
+        extractor = nil
+        if hlsPlaylist == nil {
+            didAttemptOpen = false
+        }
+        for item in extractors {
+            Task { await item.shutdown() }
+        }
+    }
+
+    /// A direct link can expire (signed CDN address); forget it so the next picture
+    /// reopens and looks it up again instead of failing over and over.
+    private func handleDirectLinkFailure() {
+        guard usingDirectLink, !abortFlag.isSet else { return }
+        InAppLogBridge.shared.warn(
+            tag: "Player/SeekPreview/Link",
+            message: "direct link produced no picture (\(lastErrorMessage ?? "unknown")); will look it up again"
+        )
+        SeekPreviewLinkResolver.shared.forget(url)
+        releaseResources()
+        didAttemptOpen = false
+        usingDirectLink = false
+    }
+
+    private static func ms(_ from: Date, _ to: Date) -> Int {
+        Int((to.timeIntervalSince(from) * 1000).rounded())
+    }
 
     private func releaseResources() {
-        if codecContext != nil {
-            avcodec_free_context(&codecContext)
+        let extractors = Array(hlsSegmentExtractors.values) + (extractor.map { [$0] } ?? [])
+        extractor = nil
+        hlsSegmentExtractors = [:]
+        hlsSegmentOrder = []
+        hlsPlaylist = nil
+        for item in extractors {
+            Task { await item.shutdown() }
         }
-        if formatContext != nil {
-            avformat_close_input(&formatContext)
-        }
-        videoStreamIndex = -1
     }
+}
+
+private final class SeekPreviewWaitHandle: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var signalled = false
+    private var task: Task<CGImage?, Never>?
+
+    func attach(_ task: Task<CGImage?, Never>) {
+        lock.lock()
+        let alreadyCancelled = signalled
+        self.task = task
+        lock.unlock()
+        if alreadyCancelled {
+            task.cancel()
+        }
+    }
+
+    func finish() {
+        lock.lock()
+        let shouldSignal = !signalled
+        signalled = true
+        lock.unlock()
+        if shouldSignal {
+            semaphore.signal()
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        let shouldSignal = !signalled
+        signalled = true
+        let activeTask = task
+        lock.unlock()
+        activeTask?.cancel()
+        if shouldSignal {
+            semaphore.signal()
+        }
+    }
+
+    func wait(timeout: DispatchTime) -> DispatchTimeoutResult {
+        semaphore.wait(timeout: timeout)
+    }
+}
+
+private final class SeekPreviewImageBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var image: CGImage?
+    func set(_ value: CGImage?) { lock.lock(); image = value; lock.unlock() }
+    func get() -> CGImage? { lock.lock(); defer { lock.unlock() }; return image }
 }
 
 private final class SeekPreviewAbortFlag {
@@ -629,17 +429,237 @@ private final class SeekPreviewAbortFlag {
     }
 }
 
+// MARK: - In-memory reader (HLS segments)
+
+/// Serves an already downloaded HLS segment (plus fMP4 init section) to the FrameExtractor.
+final class SeekPreviewMemoryReader: IOReader, @unchecked Sendable {
+    private let data: Data
+    private var position: Int = 0
+    private let lock = NSLock()
+    private static let avseekSize: Int32 = 0x10000
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func read(_ buffer: UnsafeMutablePointer<UInt8>?, size: Int32) -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let buffer, size > 0 else { return 0 }
+        let remaining = data.count - position
+        guard remaining > 0 else { return 0 }
+        let count = min(Int(size), remaining)
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            buffer.update(from: base.advanced(by: position).assumingMemoryBound(to: UInt8.self), count: count)
+        }
+        position += count
+        return Int32(count)
+    }
+
+    func seek(offset: Int64, whence: Int32) -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        if whence & Self.avseekSize != 0 { return Int64(data.count) }
+        let target: Int64
+        switch whence & 0xFF {
+        case 0: target = offset // SEEK_SET
+        case 1: target = Int64(position) + offset // SEEK_CUR
+        case 2: target = Int64(data.count) + offset // SEEK_END
+        default: return -1
+        }
+        guard target >= 0, target <= Int64(data.count) else { return -1 }
+        position = Int(target)
+        return target
+    }
+
+    func close() {}
+    func cancel() {}
+
+    func makeIndependentReader() -> IOReader? {
+        SeekPreviewMemoryReader(data: data)
+    }
+
+    var discImageProbeEnabled: Bool { false }
+}
+
+// MARK: - HLS playlist (seek previews)
+
+struct SeekPreviewHlsPlaylist {
+    struct Segment {
+        let index: Int
+        let start: Double
+        let duration: Double
+        let url: URL
+        let byteRange: ClosedRange<Int64>?
+        let initSectionURL: URL?
+        let initByteRange: ClosedRange<Int64>?
+    }
+
+    enum LoadResult {
+        case success(SeekPreviewHlsPlaylist)
+        case failure(String)
+    }
+
+    let segments: [Segment]
+
+    static func looksLikeHls(url: URL) -> Bool {
+        url.pathExtension.lowercased() == "m3u8" || url.absoluteString.lowercased().contains(".m3u8")
+    }
+
+    func segment(covering seconds: Double) -> Segment? {
+        guard !segments.isEmpty else { return nil }
+        if let hit = segments.last(where: { $0.start <= seconds }) { return hit }
+        return segments.first
+    }
+
+    static func load(url: URL, headers: [String: String], depth: Int = 0) -> LoadResult {
+        guard depth < 3 else { return .failure("too many nested playlists") }
+        guard let data = SeekPreviewHttp.fetch(url, headers: headers, range: nil),
+              let text = String(data: data, encoding: .utf8) else {
+            return .failure("download failed")
+        }
+        guard text.hasPrefix("#EXTM3U") || text.contains("#EXTM3U") else {
+            return .failure("not an HLS playlist")
+        }
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF") }) {
+            // Master playlist: pick the lowest-bandwidth video variant (thumbnails only need a small picture).
+            var best: (bandwidth: Int, url: URL)?
+            var pendingBandwidth: Int?
+            for line in lines {
+                if line.hasPrefix("#EXT-X-STREAM-INF") {
+                    pendingBandwidth = attribute("BANDWIDTH", in: line).flatMap { Int($0) } ?? Int.max
+                } else if let bandwidth = pendingBandwidth, !line.isEmpty, !line.hasPrefix("#") {
+                    if let variant = URL(string: line, relativeTo: url)?.absoluteURL,
+                       best == nil || bandwidth < best!.bandwidth {
+                        best = (bandwidth, variant)
+                    }
+                    pendingBandwidth = nil
+                }
+            }
+            guard let best else { return .failure("no variants") }
+            return load(url: best.url, headers: headers, depth: depth + 1)
+        }
+
+        var segments: [Segment] = []
+        var cursor = 0.0
+        var pendingDuration: Double?
+        var pendingRange: ClosedRange<Int64>?
+        var lastRangeEnd: Int64 = 0
+        var initURL: URL?
+        var initRange: ClosedRange<Int64>?
+        for line in lines {
+            if line.hasPrefix("#EXT-X-KEY"), let method = attribute("METHOD", in: line), method != "NONE" {
+                return .failure("encrypted HLS (\(method)) previews unsupported")
+            } else if line.hasPrefix("#EXT-X-MAP") {
+                if let uri = attribute("URI", in: line) {
+                    initURL = URL(string: uri, relativeTo: url)?.absoluteURL
+                }
+                initRange = attribute("BYTERANGE", in: line).flatMap { parseRange($0, previousEnd: 0) }
+            } else if line.hasPrefix("#EXTINF:") {
+                let value = line.dropFirst("#EXTINF:".count).split(separator: ",").first.map(String.init) ?? ""
+                pendingDuration = Double(value)
+            } else if line.hasPrefix("#EXT-X-BYTERANGE:") {
+                let value = String(line.dropFirst("#EXT-X-BYTERANGE:".count))
+                pendingRange = parseRange(value, previousEnd: lastRangeEnd)
+            } else if let duration = pendingDuration, !line.isEmpty, !line.hasPrefix("#") {
+                if let segmentURL = URL(string: line, relativeTo: url)?.absoluteURL {
+                    segments.append(Segment(
+                        index: segments.count,
+                        start: cursor,
+                        duration: duration,
+                        url: segmentURL,
+                        byteRange: pendingRange,
+                        initSectionURL: initURL,
+                        initByteRange: initRange
+                    ))
+                }
+                if let range = pendingRange { lastRangeEnd = range.upperBound + 1 }
+                cursor += duration
+                pendingDuration = nil
+                pendingRange = nil
+            }
+        }
+        guard !segments.isEmpty else { return .failure("no segments") }
+        return .success(SeekPreviewHlsPlaylist(segments: segments))
+    }
+
+    private static func attribute(_ name: String, in line: String) -> String? {
+        guard let colon = line.firstIndex(of: ":") else { return nil }
+        let body = line[line.index(after: colon)...]
+        var key = ""
+        var value = ""
+        var readingValue = false
+        var quoted = false
+        func matches() -> String? { key.trimmingCharacters(in: .whitespaces) == name ? value : nil }
+        for char in body {
+            if readingValue {
+                if char == "\"" { quoted.toggle(); continue }
+                if char == "," && !quoted {
+                    if let hit = matches() { return hit }
+                    key = ""; value = ""; readingValue = false
+                    continue
+                }
+                value.append(char)
+            } else if char == "=" {
+                readingValue = true
+            } else {
+                key.append(char)
+            }
+        }
+        return readingValue ? matches() : nil
+    }
+
+    /// `length[@offset]` -> closed byte range.
+    private static func parseRange(_ value: String, previousEnd: Int64) -> ClosedRange<Int64>? {
+        let parts = value.split(separator: "@")
+        guard let length = Int64(parts.first ?? ""), length > 0 else { return nil }
+        let offset = parts.count > 1 ? (Int64(parts[1]) ?? previousEnd) : previousEnd
+        return offset...(offset + length - 1)
+    }
+}
+
+enum SeekPreviewHttp {
+    static func fetch(_ url: URL, headers: [String: String], range: ClosedRange<Int64>?) -> Data? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        if let range {
+            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+        }
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = SeekPreviewDataBox()
+        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
+            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                box.data = data
+            }
+            semaphore.signal()
+        }
+        task.resume()
+        if semaphore.wait(timeout: .now() + 14) == .timedOut {
+            task.cancel()
+            return nil
+        }
+        return box.data
+    }
+}
+
+private final class SeekPreviewDataBox: @unchecked Sendable {
+    var data: Data?
+}
+
 // MARK: - Resolve the addon link once
 
-/// Many addon links forward ("302") to a debrid or CDN server. FFmpeg goes back to the original link on
-/// every jump, so each seek-bar picture paid for two connections. This asks once where the file
-/// really is (headers only, the body is cancelled) and shares the answer between picture-makers for
-/// 30 minutes. Only server names are logged: the links can contain account keys.
+/// Many addon links forward ("302") to a debrid or CDN server. Asking once where the file really is
+/// (headers only, the body is cancelled) and sharing the answer between picture-makers for 30 minutes
+/// saves a connection per seek-bar picture. Only server names are logged: the links can contain account keys.
 final class SeekPreviewLinkResolver {
     static let shared = SeekPreviewLinkResolver()
     private static let lifetime: TimeInterval = 30 * 60
     private let lock = NSLock()
-    private var cache: [String: (direct: String?, at: Date)] = [:]
+    private var cache: [String: (direct: String?, contentType: String?, at: Date)] = [:]
 
     /// The direct address [original] forwards to, or nil when it doesn't forward (or the check failed).
     func directURL(for original: String, headers: [String: String]) -> String? {
@@ -654,14 +674,14 @@ final class SeekPreviewLinkResolver {
             return hit.direct
         }
         let started = Date()
-        let (finalURL, status) = Self.lookUp(originalURL, headers: headers)
+        let (finalURL, status, contentType) = Self.lookUp(originalURL, headers: headers)
         let took = Int((Date().timeIntervalSince(started) * 1000).rounded())
         let from = originalURL.host ?? "?"
         var direct: String?
         if let finalURL, finalURL.absoluteString != original, finalURL.host != nil {
             direct = finalURL.absoluteString
         }
-        cache[original] = (direct, Date())
+        cache[original] = (direct, contentType, Date())
         if let direct, let to = URL(string: direct)?.host {
             InAppLogBridge.shared.info(
                 tag: "Player/SeekPreview/Link",
@@ -681,13 +701,20 @@ final class SeekPreviewLinkResolver {
         return direct
     }
 
+    /// Lower-cased Content-Type seen by the last successful check of [original], if any.
+    func contentType(for original: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache[original]?.contentType
+    }
+
     func forget(_ original: String) {
         lock.lock()
         cache[original] = nil
         lock.unlock()
     }
 
-    private static func lookUp(_ url: URL, headers: [String: String]) -> (URL?, String) {
+    private static func lookUp(_ url: URL, headers: [String: String]) -> (URL?, String, String?) {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.httpMethod = "GET"
         for (name, value) in headers {
@@ -698,12 +725,13 @@ final class SeekPreviewLinkResolver {
         let session = URLSession(configuration: .ephemeral, delegate: catcher, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         session.dataTask(with: request).resume()
-        guard catcher.done.wait(timeout: .now() + 9) == .success else { return (nil, "timed out") }
+        guard catcher.done.wait(timeout: .now() + 9) == .success else { return (nil, "timed out", nil) }
         guard let response = catcher.response as? HTTPURLResponse else {
-            return (nil, catcher.errorText ?? "no answer")
+            return (nil, catcher.errorText ?? "no answer", nil)
         }
-        guard (200..<300).contains(response.statusCode) else { return (nil, "HTTP \(response.statusCode)") }
-        return (response.url, "HTTP \(response.statusCode)")
+        guard (200..<300).contains(response.statusCode) else { return (nil, "HTTP \(response.statusCode)", nil) }
+        let contentType = (response.value(forHTTPHeaderField: "Content-Type"))?.lowercased()
+        return (response.url, "HTTP \(response.statusCode)", contentType)
     }
 }
 

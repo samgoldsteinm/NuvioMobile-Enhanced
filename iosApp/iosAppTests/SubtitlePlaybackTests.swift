@@ -133,10 +133,10 @@ final class SubtitlePlaybackTests: XCTestCase {
 }
 
 private final class RecordingPlayerFactory: NSObject, NuvioPlayerBridgeCreator {
-    var bridge: MPVPlayerBridgeImpl?
+    var bridge: AetherPlayerBridgeImpl?
 
     func createBridge() -> any NuvioPlayerBridge {
-        let bridge = MPVPlayerBridgeImpl()
+        let bridge = AetherPlayerBridgeImpl()
         self.bridge = bridge
         return bridge
     }
@@ -150,7 +150,7 @@ private final class RecordingPlayerFactory: NSObject, NuvioPlayerBridgeCreator {
 @MainActor
 final class AddonSubtitleBeforeFileLoadTests: XCTestCase {
     func testSubtitleUrlSetBeforeFileLoadIsAppliedWhenLoaded() async throws {
-        let bridge = MPVPlayerBridgeImpl()
+        let bridge = AetherPlayerBridgeImpl()
         let window = try XCTUnwrap(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first
         )
