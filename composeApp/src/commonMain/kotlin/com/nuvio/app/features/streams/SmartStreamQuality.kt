@@ -164,6 +164,12 @@ internal object SmartStreamQuality {
         )
     }
 
+    /** Whether [text], such as a file name, says Dolby Atmos or Dolby Vision. */
+    internal fun isDolby(text: String): Boolean {
+        val search = searchText(text.lowercase())
+        return atmos.containsMatchIn(search) || dolbyVision.containsMatchIn(search)
+    }
+
     internal fun searchText(raw: String): String = raw.replace(counters, " ").replace(separators, " ")
 
     internal fun resolutionOf(raw: String): SmartResolution? = readResolution(searchText(raw.lowercase()), parsed = null)

@@ -114,6 +114,7 @@ actual object PlayerSettingsStorage {
     private const val exoNativeMemoryEnabledKey = "exo_native_memory_enabled"
     private const val introDbApiKeyKey = "introdb_api_key"
     private const val introSubmitEnabledKey = "intro_submit_enabled"
+    private const val iosPlayerKey = "ios_player"
     private const val iosAudioOutputModeKey = "ios_audio_output_mode"
     private const val iosBrightnessKey = "ios_brightness"
     private const val iosContrastKey = "ios_contrast"
@@ -246,6 +247,7 @@ actual object PlayerSettingsStorage {
         iosTargetPrimariesKey,
         iosTargetTransferKey,
         iosHardwareDecoderModeKey,
+        iosPlayerKey,
         iosAudioOutputModeKey,
         iosExtendedDynamicRangeEnabledKey,
         iosTargetColorspaceHintEnabledKey,
@@ -2151,6 +2153,13 @@ actual object PlayerSettingsStorage {
         preferences?.edit()?.putString(ProfileScopedKey.of(iosHardwareDecoderModeKey), mode)?.apply()
     }
 
+    actual fun loadIosPlayer(): String? =
+        preferences?.getString(ProfileScopedKey.of(iosPlayerKey), null)
+
+    actual fun saveIosPlayer(player: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(iosPlayerKey), player)?.apply()
+    }
+
     actual fun loadIosAudioOutputMode(): String? =
         preferences?.getString(ProfileScopedKey.of(iosAudioOutputModeKey), null)
 
@@ -2361,6 +2370,7 @@ actual object PlayerSettingsStorage {
         loadIosTargetPrimaries()?.let { put(iosTargetPrimariesKey, encodeSyncString(it)) }
         loadIosTargetTransfer()?.let { put(iosTargetTransferKey, encodeSyncString(it)) }
         loadIosHardwareDecoderMode()?.let { put(iosHardwareDecoderModeKey, encodeSyncString(it)) }
+        loadIosPlayer()?.let { put(iosPlayerKey, encodeSyncString(it)) }
         loadIosAudioOutputMode()?.let { put(iosAudioOutputModeKey, encodeSyncString(it)) }
         loadIosExtendedDynamicRangeEnabled()?.let { put(iosExtendedDynamicRangeEnabledKey, encodeSyncBoolean(it)) }
         loadIosTargetColorspaceHintEnabled()?.let { put(iosTargetColorspaceHintEnabledKey, encodeSyncBoolean(it)) }
@@ -2458,6 +2468,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncString(iosTargetPrimariesKey)?.let(::saveIosTargetPrimaries)
         payload.decodeSyncString(iosTargetTransferKey)?.let(::saveIosTargetTransfer)
         payload.decodeSyncString(iosHardwareDecoderModeKey)?.let(::saveIosHardwareDecoderMode)
+        payload.decodeSyncString(iosPlayerKey)?.let(::saveIosPlayer)
         payload.decodeSyncString(iosAudioOutputModeKey)?.let(::saveIosAudioOutputMode)
         payload.decodeSyncBoolean(iosExtendedDynamicRangeEnabledKey)?.let(::saveIosExtendedDynamicRangeEnabled)
         payload.decodeSyncBoolean(iosTargetColorspaceHintEnabledKey)?.let(::saveIosTargetColorspaceHintEnabled)

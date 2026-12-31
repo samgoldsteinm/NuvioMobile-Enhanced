@@ -272,6 +272,8 @@ internal expect object PlayerSettingsStorage {
     fun saveIosTargetTransfer(transfer: String)
     fun loadIosHardwareDecoderMode(): String?
     fun saveIosHardwareDecoderMode(mode: String)
+    fun loadIosPlayer(): String?
+    fun saveIosPlayer(player: String)
     fun loadIosAudioOutputMode(): String?
     fun saveIosAudioOutputMode(mode: String)
     fun loadIosExtendedDynamicRangeEnabled(): Boolean?

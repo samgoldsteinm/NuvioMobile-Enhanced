@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_ios_player_title">Player</string>
+    <string name="player_ios_player_automatic">Automatic</string>
+    <string name="player_ios_player_automatic_desc">Dolby for Atmos and Dolby Vision videos, mpv for the rest and when picture controls or motion smoothing are on.</string>
+    <string name="player_ios_player_dolby">Dolby</string>
+    <string name="player_ios_player_dolby_desc">Dolby Atmos with head tracking and Dolby Vision. Picture controls and motion smoothing have no effect.</string>
+    <string name="player_ios_player_mpv">mpv</string>
+    <string name="player_ios_player_mpv_desc">All picture controls and motion smoothing. No Dolby Atmos.</string>
+</resources>

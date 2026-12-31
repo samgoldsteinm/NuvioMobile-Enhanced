@@ -100,6 +100,8 @@ if [[ " ${widget_architectures} " != *" arm64 "* ]]; then
     exit 1
 fi
 
+"${repository_root}/scripts/check-player-frameworks.sh" "${app_path}"
+
 mkdir -p "${output_directory}"
 output_directory="$(cd "${output_directory}" && pwd -P)"
 package_root="$(mktemp -d "${TMPDIR:-/tmp}/nuvio-ios-ipa.XXXXXX")"

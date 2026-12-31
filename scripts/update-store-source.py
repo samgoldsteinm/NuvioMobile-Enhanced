@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 PRIVACY_KEY_PATTERN = re.compile(r"^NS.+UsageDescription$")
 APP_INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app/Info\.plist$")
 INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app(?:/PlugIns/[^/]+\.appex)?/Info\.plist$")
+APP_SIGNED_PATTERN = re.compile(r"^Payload/[^/]+\.app(?:/PlugIns/[^/]+\.appex)?/_CodeSignature/")
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,7 +58,7 @@ def read_ipa_metadata(path: Path) -> tuple[dict, dict[str, str]]:
         app_info_names = [name for name in names if APP_INFO_PATTERN.fullmatch(name)]
         if len(app_info_names) != 1:
             raise ValueError(f"IPA must contain exactly one application Info.plist, found {len(app_info_names)}")
-        if any("/_CodeSignature/" in name for name in names):
+        if any(APP_SIGNED_PATTERN.match(name) for name in names):
             raise ValueError("IPA must be unsigned")
         app_info = plistlib.loads(archive.read(app_info_names[0]))
         privacy: dict[str, str] = {}

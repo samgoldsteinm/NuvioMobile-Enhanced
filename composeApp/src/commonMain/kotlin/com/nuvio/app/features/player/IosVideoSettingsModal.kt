@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import nuvio.composeapp.generated.resources.player_ios_player_title
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -106,6 +107,18 @@ internal fun IosVideoSettingsModal(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                OptionGroup(
+                    title = stringResource(Res.string.player_ios_player_title),
+                    options = IosPlayer.entries,
+                    selected = settings.iosPlayer,
+                    label = { it.localizedLabel() },
+                    description = { it.localizedDescription() },
+                    onSelect = {
+                        PlayerSettingsRepository.setIosPlayer(it)
+                        onSettingsChanged()
+                    },
+                )
+
                 val effectivePreset = when {
                     settings.animePresetIndex in 1..3 ->
                         AnimeUpscalerPreset.entries[settings.animePresetIndex]

@@ -778,6 +778,7 @@ internal object SettingsConfigTransfer {
         PlayerSettingsStorage.loadIosTargetPrimaries()?.let { put("ios_target_primaries", encodeSyncString(it)) }
         PlayerSettingsStorage.loadIosTargetTransfer()?.let { put("ios_target_transfer", encodeSyncString(it)) }
         PlayerSettingsStorage.loadIosHardwareDecoderMode()?.let { put("ios_hardware_decoder_mode", encodeSyncString(it)) }
+        PlayerSettingsStorage.loadIosPlayer()?.let { put("ios_player", encodeSyncString(it)) }
         PlayerSettingsStorage.loadIosAudioOutputMode()?.let { put("ios_audio_output_mode", encodeSyncString(it)) }
         PlayerSettingsStorage.loadIosExtendedDynamicRangeEnabled()?.let { put("ios_extended_dynamic_range_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadIosTargetColorspaceHintEnabled()?.let { put("ios_target_colorspace_hint_enabled", encodeSyncBoolean(it)) }
@@ -916,6 +917,7 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncString("ios_target_primaries")?.let { PlayerSettingsStorage.saveIosTargetPrimaries(it) }
         payload.decodeSyncString("ios_target_transfer")?.let { PlayerSettingsStorage.saveIosTargetTransfer(it) }
         payload.decodeSyncString("ios_hardware_decoder_mode")?.let { PlayerSettingsStorage.saveIosHardwareDecoderMode(it) }
+        payload.decodeSyncString("ios_player")?.let { PlayerSettingsStorage.saveIosPlayer(it) }
         payload.decodeSyncString("ios_audio_output_mode")?.let { PlayerSettingsStorage.saveIosAudioOutputMode(it) }
         payload.decodeSyncBoolean("ios_extended_dynamic_range_enabled")?.let { PlayerSettingsStorage.saveIosExtendedDynamicRangeEnabled(it) }
         payload.decodeSyncBoolean("ios_target_colorspace_hint_enabled")?.let { PlayerSettingsStorage.saveIosTargetColorspaceHintEnabled(it) }

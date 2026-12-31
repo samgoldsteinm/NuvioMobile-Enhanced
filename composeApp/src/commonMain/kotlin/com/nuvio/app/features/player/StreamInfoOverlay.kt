@@ -88,7 +88,7 @@ internal fun StreamInfoOverlay(
                 if (playbackEngine != null || serverPlayback != null) {
                     Spacer(Modifier.height(6.dp))
                     StreamInfoRow {
-                        StreamInfoItem(stringResource(Res.string.stream_info_player_engine), playbackEngine?.label)
+                        StreamInfoItem(stringResource(Res.string.stream_info_player_engine), playbackEngine?.displayLabel)
                         StreamInfoItem(stringResource(Res.string.stream_info_server), serverPlayback)
                     }
                 }

@@ -141,6 +141,8 @@ private final class RecordingPlayerFactory: NSObject, NuvioPlayerBridgeCreator {
         return bridge
     }
 
+    func createDolbyBridge() -> any NuvioPlayerBridge { AetherPlayerBridgeImpl() }
+
     func closeParkedPictureInPicture() {}
 }
 
@@ -182,5 +184,46 @@ final class AddonSubtitleBeforeFileLoadTests: XCTestCase {
             .map { "\($0)=\(bridge.getProperty(name: $0))" }
             .joined(separator: ", ")
         XCTFail("Subtitle was never added after the file loaded: \(details)")
+    }
+}
+
+/// Both players live in one app: each must play with its own FFmpeg, one after the other.
+@MainActor
+final class BothPlayersTests: XCTestCase {
+    func testDolbyThenMpvThenDolby() async throws {
+        try await play(AetherPlayerBridgeImpl(), name: "dolby")
+        try await play(MPVPlayerBridgeImpl(), name: "mpv")
+        try await play(AetherPlayerBridgeImpl(), name: "dolby-again")
+    }
+
+    private func play(_ bridge: any NuvioPlayerBridge, name: String) async throws {
+        let window = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first
+        )
+        let previousController = window.rootViewController
+        window.rootViewController = bridge.createPlayerViewController()
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController = previousController
+            bridge.destroy()
+        }
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "video", withExtension: "mp4"))
+        bridge.loadFileWithAudio(
+            videoUrl: video.absoluteString, audioUrl: nil, headersJson: nil, subtitlesJson: nil, lavfOptions: nil
+        )
+        bridge.play()
+        for _ in 0..<400 {
+            if bridge.getPositionMs() > 1_000 { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(bridge.getErrorMessage(), "", name)
+        XCTAssertGreaterThan(bridge.getPositionMs(), 1_000, "\(name) did not play")
+        XCTAssertGreaterThan(bridge.getDurationMs(), 5_000, name)
+        bridge.seekTo(positionMs: 9_000)
+        for _ in 0..<200 {
+            if bridge.getPositionMs() >= 8_500 { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertGreaterThanOrEqual(bridge.getPositionMs(), 8_500, "\(name) did not seek")
     }
 }

@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,8 +94,11 @@ actual fun PlatformPlayerSurface(
 
     LaunchedEffect(Unit) { trimImageMemoryForPlayback() }
     DisposableEffect(Unit) { onDispose { collectAfterPlayback() } }
-    val bridge = remember {
-        NuvioPlayerBridgeFactory.create()
+    // A separate audio file only plays in mpv.
+    val dolby = playbackEngine == AndroidPlaybackEngine.ExoPlayer && sourceAudioUrl.isNullOrBlank()
+    val bridge = remember(dolby) {
+        InAppLogger.info("Player/iOS", "player=${if (dolby) "dolby" else "mpv"}")
+        NuvioPlayerBridgeFactory.create(dolby)
     }
 
     if (bridge == null) {
@@ -145,6 +149,9 @@ actual fun PlatformPlayerSurface(
 
     val controller = remember(bridge) {
         object : PlayerEngineController, PlayerSystemControlSource {
+            override val playbackEngine =
+                if (dolby) AndroidPlaybackEngine.ExoPlayer else AndroidPlaybackEngine.Libmpv
+
             private var lastAppliedVolume: Float? = null
             private var lastLoggedAudioTracks: String? = null
 
@@ -480,7 +487,7 @@ actual fun PlatformPlayerSurface(
     val coroutineScope = rememberCoroutineScope()
     val latestExternalSubtitles = rememberUpdatedState(externalSubtitles)
     val sanitizedSourceHeaders = remember(sourceHeaders) { sanitizePlaybackHeaders(sourceHeaders) }
-    val autoSyncCoordinator = remember(sourceUrl, sanitizedSourceHeaders, coroutineScope) {
+    val autoSyncCoordinator = remember(bridge, sourceUrl, sanitizedSourceHeaders, coroutineScope) {
         val subtitleHeaders: (String) -> Map<String, String> = { subtitleUrl ->
             latestExternalSubtitles.value
                 .firstOrNull { it.url == subtitleUrl }
@@ -666,6 +673,7 @@ actual fun PlatformPlayerSurface(
 
     // Render the player view
     Box(modifier = modifier) {
+        key(bridge) {
         UIKitViewController(
             factory = { bridge.createPlayerViewController() },
             modifier = Modifier
@@ -690,6 +698,7 @@ actual fun PlatformPlayerSurface(
             },
             interactive = false,
         )
+        }
         val subtitleCues = remember(subtitleText) { parseMpvSubtitleText(subtitleText) }
         StyledSubtitleOverlay(
             subtitleCues,

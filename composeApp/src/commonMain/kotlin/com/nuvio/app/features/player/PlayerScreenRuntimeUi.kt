@@ -316,7 +316,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             mutableStateOf<AndroidPlaybackEngine?>(null)
         }
         if (!initialLoadCompleted || resolvedAutoEngineState.value == null) {
-            resolvedAutoEngineState.value = resolveAutoPlaybackEngine(
+            resolvedAutoEngineState.value = if (isIos) resolveIosPlaybackEngine(playerSettingsUiState) else resolveAutoPlaybackEngine(
                 playbackEngineSetting = playerSettingsUiState.androidPlaybackEngine,
                 videoId = activeVideoId,
                 streamFilename = activeTorrentFilename ?: activeStreamFilename,
@@ -402,6 +402,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     },
                     onError = { message ->
                         if (!active.value || playbackKey != activePlaybackKey) return@PlatformPlayerSurface
+                        if (message != null && isIos && maybeFailoverPlaybackEngine(resolvedAutoEngine)) {
+                            return@PlatformPlayerSurface
+                        }
                         if (message != null && initialLoadCompleted && trySportsFallbackAfterError(message)) {
                             return@PlatformPlayerSurface
                         }
@@ -1246,7 +1249,9 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         showVideoSettingsModal = showVideoSettingsModal,
         playerSettings = playerSettingsUiState,
         onVideoSettingsChanged = {
-            playerController?.configureIosVideoOutput(PlayerSettingsRepository.uiState.value)
+            val changed = PlayerSettingsRepository.uiState.value
+            playerController?.configureIosVideoOutput(changed)
+            if (isIos) applyIosPlayerSettings(changed)
         },
         onVideoSettingsModalDismissed = { showVideoSettingsModal = false },
         animeEnhancementStatus = playbackSnapshot.animeEnhancement,
@@ -1441,7 +1446,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
     if (switchEngineTarget != null) {
         NuvioStatusModal(
             isVisible = showSwitchEngineConfirm,
-            title = stringResource(Res.string.player_engine_switch_title, switchEngineTarget.label),
+            title = stringResource(Res.string.player_engine_switch_title, switchEngineTarget.displayLabel),
             message = stringResource(Res.string.player_engine_switch_message),
             confirmText = stringResource(Res.string.action_switch),
             dismissText = stringResource(Res.string.action_cancel),

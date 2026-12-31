@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.isIos
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
@@ -861,8 +862,10 @@ private val PlayerScreenRuntime.clearKeyHlsNeedsExoPlayer: Boolean
     get() = activeStream?.behaviorHints?.clearKeys != null &&
         (activeStreamType == "hls" || activeSourceUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
 
-internal fun PlayerScreenRuntime.switchPlaybackEngine() {
-    val target = playerController?.playbackEngine?.switchTarget ?: return
+internal fun PlayerScreenRuntime.switchPlaybackEngine(
+    target: AndroidPlaybackEngine? = playerController?.playbackEngine?.switchTarget,
+) {
+    if (target == null) return
     if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return
     flushWatchProgress()
     continueFrom(reachedPositionMs())
@@ -875,7 +878,7 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
     showGestureFeedback(
         GestureFeedbackState(
             messageRes = Res.string.player_engine_switching_manual_message,
-            messageArgs = listOf(target.label),
+            messageArgs = listOf(target.displayLabel),
         ),
     )
 }
@@ -891,8 +894,13 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
 internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     resolvedAutoEngine: AndroidPlaybackEngine?,
 ): Boolean {
-    if (!playerSettingsUiState.autoSwitchPlaybackEngineOnError) return false
-    if (engineFailoverDisarmed) return false
+    if (isIos) {
+        // Only the Dolby player hands over: mpv opens everything it can and more.
+        if (playerController?.playbackEngine != AndroidPlaybackEngine.ExoPlayer) return false
+    } else {
+        if (!playerSettingsUiState.autoSwitchPlaybackEngineOnError) return false
+        if (engineFailoverDisarmed) return false
+    }
     val sourceIdentity = activePlaybackIdentity
     if (engineFailoverSourceIdentity == sourceIdentity) return false
 
@@ -917,7 +925,7 @@ internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     showGestureFeedback(
         GestureFeedbackState(
             messageRes = Res.string.player_engine_switching_automatic_message,
-            messageArgs = listOf(target.label),
+            messageArgs = listOf(target.displayLabel),
         ),
     )
     return true

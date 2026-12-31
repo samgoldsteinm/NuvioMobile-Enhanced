@@ -3,7 +3,7 @@ package com.nuvio.app.features.player
 import platform.UIKit.UIViewController
 
 /**
- * Bridge interface for the MPV player.
+ * Bridge interface for the mpv and Dolby players.
  * Swift side implements this and registers a factory at app startup.
  */
 interface NuvioPlayerBridge {
@@ -139,7 +139,8 @@ object NuvioPlayerBridgeFactory {
         this.factoryRef = creator
     }
 
-    fun create(): NuvioPlayerBridge? = factoryRef?.createBridge()
+    fun create(dolby: Boolean = false): NuvioPlayerBridge? =
+        if (dolby) factoryRef?.createDolbyBridge() else factoryRef?.createBridge()
 
     val isRegistered: Boolean get() = factoryRef != null
 
@@ -153,7 +154,11 @@ object NuvioPlayerBridgeFactory {
  * Swift implements this to provide the factory.
  */
 interface NuvioPlayerBridgeCreator {
+    /** The mpv player. */
     fun createBridge(): NuvioPlayerBridge
+
+    /** AetherEngine, for Dolby Atmos and Dolby Vision. */
+    fun createDolbyBridge(): NuvioPlayerBridge
 
     fun closeParkedPictureInPicture()
 }

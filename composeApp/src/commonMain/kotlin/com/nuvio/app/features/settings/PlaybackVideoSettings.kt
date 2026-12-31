@@ -1,5 +1,6 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.features.player.IosPlayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,7 @@ internal fun PlaybackVideoSettings(
 ) {
     var showLibmpvVideoOutputDialog by remember { mutableStateOf(false) }
     var showDecoderPriorityDialog by remember { mutableStateOf(false) }
+    var showIosPlayerDialog by remember { mutableStateOf(false) }
     var showIosHardwareDecoderDialog by remember { mutableStateOf(false) }
     var showIosTargetPrimariesDialog by remember { mutableStateOf(false) }
     var showIosTargetTransferDialog by remember { mutableStateOf(false) }
@@ -157,6 +159,13 @@ internal fun PlaybackVideoSettings(
                 isTablet = isTablet,
             ) {
                 SettingsGroup(isTablet = isTablet) {
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.player_ios_player_title),
+                        description = settings.iosPlayer.localizedLabel(),
+                        isTablet = isTablet,
+                        onClick = { showIosPlayerDialog = true },
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
                     SettingsNavigationRow(
                         title = stringResource(Res.string.settings_playback_ios_hardware_decoder),
                         description = settings.iosHardwareDecoderMode.localizedLabel(),
@@ -288,6 +297,21 @@ internal fun PlaybackVideoSettings(
                 showLibmpvVideoOutputDialog = false
             },
             onDismiss = { showLibmpvVideoOutputDialog = false },
+        )
+    }
+
+    if (showIosPlayerDialog) {
+        SettingsChoiceDialog(
+            title = stringResource(Res.string.player_ios_player_title),
+            options = IosPlayer.entries,
+            selected = settings.iosPlayer,
+            label = { it.localizedLabel() },
+            description = { it.localizedDescription() },
+            onSelect = {
+                PlayerSettingsRepository.setIosPlayer(it)
+                showIosPlayerDialog = false
+            },
+            onDismiss = { showIosPlayerDialog = false },
         )
     }
 
