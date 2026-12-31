@@ -1,5 +1,7 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.core.format.ClockFormat
+import com.nuvio.app.core.format.ClockFormatSetting
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.CustomThemeColors
 import com.nuvio.app.core.ui.NativeTabBridge
@@ -134,6 +136,7 @@ object ThemeSettingsRepository {
         _navBarPosition.value = NavBarPosition.BOTTOM
         _navBarGlass.value = LiquidGlassStyle.Default
         LiquidGlassSettings.userChoice = null
+        ClockFormatSetting.selected = ClockFormat.Device
         _liquidGlassEffectsEnabled.value = LiquidGlassSettings.enabled
     }
 
@@ -181,6 +184,7 @@ object ThemeSettingsRepository {
         _navBarGlass.value = LiquidGlassStyle.decode(storedNavBarGlass)
         migrateLegacyNavBarGlass(storedNavBarGlass)
         LiquidGlassSettings.userChoice = ThemeSettingsStorage.loadLiquidGlassEffectsEnabled()
+        ClockFormatSetting.selected = ClockFormat.fromCode(ThemeSettingsStorage.loadClockFormat())
         _liquidGlassEffectsEnabled.value = LiquidGlassSettings.enabled
     }
 
@@ -379,6 +383,12 @@ object ThemeSettingsRepository {
         if (_navBarGlass.value == style) return
         _navBarGlass.value = style
         ThemeSettingsStorage.saveNavBarGlass(style.encode())
+    }
+
+    fun setClockFormat(format: ClockFormat) {
+        ensureLoaded()
+        ClockFormatSetting.selected = format
+        ThemeSettingsStorage.saveClockFormat(format.code)
     }
 
     fun setLiquidGlassEffectsEnabled(enabled: Boolean) {

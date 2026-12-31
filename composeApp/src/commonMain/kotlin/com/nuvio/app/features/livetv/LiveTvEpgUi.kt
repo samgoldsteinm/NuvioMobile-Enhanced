@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.NuvioBottomSheetDivider
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioTokens
@@ -52,8 +53,6 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.live_tv_button_play
 import nuvio.composeapp.generated.resources.live_tv_epg_guide_title
@@ -65,7 +64,6 @@ import nuvio.composeapp.generated.resources.live_tv_epg_on_now
 import nuvio.composeapp.generated.resources.live_tv_epg_time_range
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 @Composable
 fun rememberLiveTvEpgNowMillis(): Long {
@@ -79,17 +77,12 @@ fun rememberLiveTvEpgNowMillis(): Long {
     return nowMillis
 }
 
-fun formatLiveTvEpgTime(epochMillis: Long): String {
-    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
-    return "${dateTime.hour.toString().padStart(2, '0')}:${dateTime.minute.toString().padStart(2, '0')}"
-}
-
 @Composable
 fun liveTvEpgTimeRange(program: LiveTvEpgProgram): String =
     stringResource(
         Res.string.live_tv_epg_time_range,
-        formatLiveTvEpgTime(program.startMillis),
-        formatLiveTvEpgTime(program.endMillis),
+        formatLocalTime(program.startMillis),
+        formatLocalTime(program.endMillis),
     )
 
 @Composable
@@ -165,7 +158,7 @@ internal fun LiveTvEpgNowNext(
         }
         if (next != null) {
             Text(
-                text = "${stringResource(Res.string.live_tv_epg_next)} ${formatLiveTvEpgTime(next.startMillis)} · ${next.title}",
+                text = "${stringResource(Res.string.live_tv_epg_next)} ${formatLocalTime(next.startMillis)} · ${next.title}",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.colors.textMuted,
                 maxLines = 1,
