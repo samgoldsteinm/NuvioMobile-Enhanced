@@ -11,6 +11,7 @@ actual object LiveTvStorage {
     private const val lastWatchedChannelIdKey = "last_watched_channel_id"
     private const val recentChannelIdsBlobKey = "recent_channel_ids"
     private const val channelViewModeKey = "channel_view_mode"
+    private const val channelLanguageKey = "channel_language"
     private const val navigationEnabledKey = "navigation_enabled"
     private const val stalkerSettingsKey = "stalker_settings"
     private const val xtreamSettingsKey = "xtream_settings"
@@ -76,6 +77,13 @@ actual object LiveTvStorage {
 
     actual fun saveChannelViewMode(mode: String) {
         NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(channelViewModeKey))
+    }
+
+    actual fun loadChannelLanguage(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(channelLanguageKey))
+
+    actual fun saveChannelLanguage(language: String) {
+        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(channelLanguageKey))
     }
 
     actual fun loadNavigationEnabled(): Boolean? {

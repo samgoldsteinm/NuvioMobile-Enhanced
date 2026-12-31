@@ -57,7 +57,7 @@ internal suspend fun fetchXtreamChannels(settings: LiveTvXtreamSettings): List<L
             } else {
                 null
             },
-        )
+        ).withGuessedLanguages()
     }.distinctBy { it.streamUrl }
 }
 
@@ -140,7 +140,7 @@ internal suspend fun fetchStalkerChannels(settings: LiveTvStalkerSettings): List
                 headers = stalkerHeaders(session.settings, session.token),
                 stalkerCommand = command,
                 epgId = item.string("xmltv_id"),
-            ).also(channels::add)
+            ).withGuessedLanguages().also(channels::add)
         }
     }
     return channels.distinctBy { it.id }

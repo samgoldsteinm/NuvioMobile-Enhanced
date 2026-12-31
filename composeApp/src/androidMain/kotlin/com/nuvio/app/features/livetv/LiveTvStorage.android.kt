@@ -12,6 +12,7 @@ actual object LiveTvStorage {
     private const val lastWatchedChannelIdKey = "last_watched_channel_id"
     private const val recentChannelIdsBlobKey = "recent_channel_ids"
     private const val channelViewModeKey = "channel_view_mode"
+    private const val channelLanguageKey = "channel_language"
     private const val navigationEnabledKey = "navigation_enabled"
     private const val stalkerSettingsKey = "stalker_settings"
     private const val xtreamSettingsKey = "xtream_settings"
@@ -103,6 +104,16 @@ actual object LiveTvStorage {
         preferences
             ?.edit()
             ?.putString(ProfileScopedKey.of(channelViewModeKey), mode)
+            ?.apply()
+    }
+
+    actual fun loadChannelLanguage(): String? =
+        preferences?.getString(ProfileScopedKey.of(channelLanguageKey), null)
+
+    actual fun saveChannelLanguage(language: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(channelLanguageKey), language)
             ?.apply()
     }
 

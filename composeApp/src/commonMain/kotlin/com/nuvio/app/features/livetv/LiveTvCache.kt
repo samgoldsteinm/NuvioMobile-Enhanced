@@ -30,6 +30,7 @@ private data class CachedLiveTvChannel(
     val epgId: String? = null,
     val drm: CachedPlaybackDrm? = null,
     val catchup: LiveTvCatchup? = null,
+    val languages: List<String> = emptyList(),
 )
 
 @Serializable
@@ -117,6 +118,7 @@ internal object LiveTvCacheStore {
                     epgId = channel.epgId,
                     drm = channel.drm?.toPlaybackDrm(),
                     catchup = channel.catchup,
+                    languages = channel.languages,
                 )
             },
         )
@@ -143,6 +145,7 @@ internal object LiveTvCacheStore {
                         epgId = channel.epgId,
                         drm = channel.drm?.toCached(),
                         catchup = channel.catchup,
+                        languages = channel.languages,
                     )
                 },
             )
@@ -194,9 +197,10 @@ internal object LiveTvCacheStore {
 
 /**
  * Bumped when the channel list is read differently, so lists saved by an older version are
- * loaded again (3: VLC's user agent by default, Xtream panel links in the account's format).
+ * loaded again (3: VLC's user agent by default, Xtream panel links in the account's format,
+ * 6: languages).
  */
-private const val ChannelsCacheFormat = 5
+private const val ChannelsCacheFormat = 6
 
 internal fun liveTvChannelSourceSignature(state: LiveTvUiState): String = buildString {
     append("v").append(ChannelsCacheFormat).append(';')

@@ -147,6 +147,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import nuvio.composeapp.generated.resources.live_tv_language_unknown
 import nuvio.composeapp.generated.resources.live_tv_section_guide
 import nuvio.composeapp.generated.resources.live_tv_section_on_demand
 import nuvio.composeapp.generated.resources.live_tv_section_sports_hub
@@ -204,14 +205,22 @@ fun LiveTvScreen(
     val uncategorizedLabel = stringResource(Res.string.live_tv_group_uncategorized)
     val chooseCategoryLabel = stringResource(Res.string.live_tv_filter_choose_category)
 
+    val unknownLanguageLabel = stringResource(Res.string.live_tv_language_unknown)
+    val languageOptions = remember(uiState.channels, unknownLanguageLabel) {
+        liveTvLanguageOptions(uiState.channels, unknownLanguageLabel)
+    }
+    val channels = remember(uiState.channels, uiState.channelLanguage) {
+        uiState.channels.inLiveTvLanguage(uiState.channelLanguage)
+    }
+
     val categoryOptions = remember(
-        uiState.channels,
+        channels,
         allChannelsLabel,
         favoritesLabel,
         uncategorizedLabel,
     ) {
         buildLiveTvCategoryFilterOptions(
-            channels = uiState.channels,
+            channels = channels,
             allChannelsLabel = allChannelsLabel,
             favoritesLabel = favoritesLabel,
             uncategorizedLabel = uncategorizedLabel,
@@ -219,7 +228,7 @@ fun LiveTvScreen(
     }
 
     val visibleChannels = remember(
-        uiState.channels,
+        channels,
         uiState.favoriteChannelIds,
         uiState.recentChannelIds,
         filterMode,
@@ -228,7 +237,7 @@ fun LiveTvScreen(
         uncategorizedLabel,
     ) {
         filterLiveTvChannels(
-            channels = uiState.channels,
+            channels = channels,
             favoriteChannelIds = uiState.favoriteChannelIds,
             recentChannelIds = uiState.recentChannelIds,
             filterMode = filterMode,
@@ -244,16 +253,16 @@ fun LiveTvScreen(
         }
     }
 
-    val hasRecents = remember(uiState.channels, uiState.recentChannelIds) {
+    val hasRecents = remember(channels, uiState.recentChannelIds) {
         val ids = uiState.recentChannelIds.toSet()
-        ids.isNotEmpty() && uiState.channels.any { it.id in ids }
+        ids.isNotEmpty() && channels.any { it.id in ids }
     }
-    val hasFavorites = remember(uiState.channels, uiState.favoriteChannelIds) {
+    val hasFavorites = remember(channels, uiState.favoriteChannelIds) {
         uiState.favoriteChannelIds.isNotEmpty() &&
-            uiState.channels.any { it.id in uiState.favoriteChannelIds }
+            channels.any { it.id in uiState.favoriteChannelIds }
     }
-    val categoryChips = remember(categoryOptions, uiState.channels, uncategorizedLabel) {
-        val hasUncategorized = uiState.channels.any { it.group.isNullOrBlank() }
+    val categoryChips = remember(categoryOptions, channels, uncategorizedLabel) {
+        val hasUncategorized = channels.any { it.group.isNullOrBlank() }
         categoryOptions
             .filter { it.mode == LiveTvChannelFilterMode.Category }
             .filter { hasUncategorized || it.categoryName != uncategorizedLabel }
@@ -270,14 +279,14 @@ fun LiveTvScreen(
     }
 
     val channelChipCounts = remember(
-        uiState.channels,
+        channels,
         uiState.favoriteChannelIds,
         uiState.recentChannelIds,
         searchQuery,
         uncategorizedLabel,
     ) {
         val searched = filterLiveTvChannels(
-            channels = uiState.channels,
+            channels = channels,
             favoriteChannelIds = uiState.favoriteChannelIds,
             recentChannelIds = uiState.recentChannelIds,
             filterMode = LiveTvChannelFilterMode.All,
@@ -298,12 +307,12 @@ fun LiveTvScreen(
 
     val showsAllChannels = section == LiveTvSection.Channels &&
         filterMode == LiveTvChannelFilterMode.All && searchQuery.isBlank()
-    val recentChannels = remember(showsAllChannels, uiState.channels, uiState.recentChannelIds) {
+    val recentChannels = remember(showsAllChannels, channels, uiState.recentChannelIds) {
         if (!showsAllChannels || uiState.recentChannelIds.isEmpty()) {
             emptyList()
         } else {
             val wanted = uiState.recentChannelIds.toSet()
-            val byId = uiState.channels.filter { it.id in wanted }.associateBy { it.id }
+            val byId = channels.filter { it.id in wanted }.associateBy { it.id }
             uiState.recentChannelIds.mapNotNull(byId::get).take(LIVE_TV_RECENT_ROW_LIMIT)
         }
     }
@@ -340,9 +349,7 @@ fun LiveTvScreen(
 
     // Guide ------------------------------------------------------------------------------------
     val guideChannels = remember(visibleChannels, uiState.epgPrograms, guideWindowStart, uiState.favoriteChannelIds) {
-        visibleChannels
-            .filter { liveTvGuideHasPrograms(uiState.epgPrograms[it.id], guideWindowStart) }
-            .sortedByDescending { it.id in uiState.favoriteChannelIds }
+        liveTvGuideChannels(visibleChannels, uiState.epgPrograms, guideWindowStart, uiState.favoriteChannelIds)
     }
     LaunchedEffect(section, guideWindowStart, guideChannels.isNotEmpty()) {
         if (section != LiveTvSection.Guide || guideChannels.isEmpty()) return@LaunchedEffect
@@ -440,7 +447,7 @@ fun LiveTvScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, filterMode, selectedCategoryName, section, vodKind, vodCategoryId, sportsHub.filter, sportsHub.day) {
+    LaunchedEffect(searchQuery, filterMode, selectedCategoryName, uiState.channelLanguage, section, vodKind, vodCategoryId, sportsHub.filter, sportsHub.day) {
         listState.scrollToItem(0)
     }
 
@@ -594,7 +601,7 @@ fun LiveTvScreen(
                     if (uiState.hasPlaylist) {
                         LiveTvSectionTabs(
                             selected = section,
-                            channelCount = uiState.channels.size,
+                            channelCount = channels.size,
                             onSelected = { selected ->
                                 if (selected != section) {
                                     searchQuery = ""
@@ -625,6 +632,9 @@ fun LiveTvScreen(
                                 else -> emptyList()
                             },
                             counts = channelChipCounts,
+                            languages = languageOptions,
+                            selectedLanguage = uiState.channelLanguage,
+                            onLanguageSelected = LiveTvRepository::setChannelLanguage,
                             onAllSelected = {
                                 filterMode = LiveTvChannelFilterMode.All
                                 selectedCategoryName = null
@@ -1185,6 +1195,9 @@ private fun LiveTvChannelControls(
     showFavorites: Boolean,
     categories: List<String>,
     counts: LiveTvChannelChipCounts,
+    languages: List<LiveTvLanguageOption>,
+    selectedLanguage: String,
+    onLanguageSelected: (String) -> Unit,
     onAllSelected: () -> Unit,
     onRecentsSelected: () -> Unit,
     onClearRecents: () -> Unit,
@@ -1204,7 +1217,8 @@ private fun LiveTvChannelControls(
                 onQueryChange = onSearchQueryChange,
             )
         }
-        if (allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
+        val showLanguages = languages.size > 1
+        if (showLanguages || allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .nuvioScreenSideBleed()
@@ -1216,6 +1230,13 @@ private fun LiveTvChannelControls(
             ) {
                 fun toggle(mode: LiveTvChannelFilterMode, select: () -> Unit) {
                     if (allLabel == null && filterMode == mode) onAllSelected() else select()
+                }
+                if (showLanguages) {
+                    LiveTvLanguageChip(
+                        languages = languages,
+                        selectedLanguage = selectedLanguage,
+                        onLanguageSelected = onLanguageSelected,
+                    )
                 }
                 if (allLabel != null) {
                     LiveTvPanelFilterChip(

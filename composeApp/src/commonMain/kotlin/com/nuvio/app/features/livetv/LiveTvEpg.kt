@@ -16,9 +16,38 @@ private val epgRequestHeaders = mapOf(
 
 internal data class LiveTvEpgGuide(
     val programsByEpgKey: Map<String, List<LiveTvEpgProgram>> = emptyMap(),
-    val epgKeysByName: Map<String, String> = emptyMap(),
+    val epgKeysByName: Map<String, List<String>> = emptyMap(),
     val programsByChannelId: Map<String, List<LiveTvEpgProgram>> = emptyMap(),
-)
+) {
+    /** "cnn.us@hd" and "cnn.us@sd" are feeds of one channel. */
+    private val epgKeysByChannel: Map<String, List<String>> by lazy {
+        programsByEpgKey.keys.groupBy { it.substringBefore('@') }.mapValues { (_, keys) -> keys.sortedBy(::epgFeedOrder) }
+    }
+
+    /** A guide is mostly for one country, so its channels that do not name one are taken to be from there. */
+    private val usualCountry: String? by lazy {
+        val countries = programsByEpgKey.keys.mapNotNull(::liveTvCountryOfEpgId)
+        countries.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value * 5 >= countries.size * 4 }?.key
+    }
+
+    fun programsOfChannel(epgKey: String, country: String?): List<LiveTvEpgProgram>? =
+        epgKeysByChannel[epgKey.substringBefore('@')]?.firstOrNull { isFrom(country, it) }?.let(programsByEpgKey::get)
+
+    /** The same name in another country is another channel, with other programs. */
+    fun programsNamed(name: String, country: String?): List<LiveTvEpgProgram>? =
+        epgKeysByName[name]?.firstOrNull { isFrom(country, it) }?.let(programsByEpgKey::get)
+
+    private fun isFrom(country: String?, epgKey: String): Boolean {
+        val guideCountry = liveTvCountryOfEpgId(epgKey) ?: usualCountry
+        return country == null || guideCountry == null || guideCountry == country
+    }
+}
+
+private fun epgFeedOrder(key: String): Int = when (key.substringAfter('@', "")) {
+    "", "sd", "hd" -> 0
+    "east" -> 1
+    else -> 2
+}
 
 internal suspend fun fetchXmltvGuide(url: String, nowMillis: Long): LiveTvEpgGuide {
     val xml = downloadXmltv(url)
@@ -54,8 +83,8 @@ internal fun parseXmltvGuide(
     windowStartMillis: Long,
     windowEndMillis: Long,
 ): LiveTvEpgGuide {
-    val keysByName = HashMap<String, String>()
-    val idKeysByName = HashMap<String, String>()
+    val keysByName = HashMap<String, LinkedHashSet<String>>()
+    val idKeysByName = HashMap<String, LinkedHashSet<String>>()
     var index = 0
     while (true) {
         val start = xml.indexOf("<channel", index)
@@ -74,10 +103,10 @@ internal fun parseXmltvGuide(
         val key = liveTvEpgKey(id)
         if (!selfClosing) {
             readXmlElementTexts(xml.substring(tagEnd + 1, close), "display-name").forEach { name ->
-                normalizeEpgChannelName(name).takeIf(String::isNotBlank)?.let { keysByName.getOrPut(it) { key } }
+                normalizeEpgChannelName(name).takeIf(String::isNotBlank)?.let { keysByName.getOrPut(it, ::LinkedHashSet) += key }
             }
         }
-        epgIdNameCandidates(id).forEach { candidate -> idKeysByName.getOrPut(candidate) { key } }
+        epgIdNameCandidates(id).forEach { candidate -> idKeysByName.getOrPut(candidate, ::LinkedHashSet) += key }
     }
 
     val programs = HashMap<String, MutableList<LiveTvEpgProgram>>()
@@ -115,10 +144,10 @@ internal fun parseXmltvGuide(
     val finalized = programs
         .mapValues { (_, list) -> finalizeEpgPrograms(list, windowStartMillis) }
         .filterValues { it.isNotEmpty() }
-    idKeysByName.forEach { (name, key) -> keysByName.getOrPut(name) { key } }
+    idKeysByName.forEach { (name, keys) -> keysByName.getOrPut(name, ::LinkedHashSet) += keys }
     return LiveTvEpgGuide(
         programsByEpgKey = finalized,
-        epgKeysByName = keysByName.filterValues { it in finalized },
+        epgKeysByName = keysByName.mapValues { (_, keys) -> keys.filter { it in finalized } }.filterValues { it.isNotEmpty() },
     )
 }
 
@@ -146,16 +175,19 @@ internal fun matchEpgToChannels(
     channels.forEach { channel ->
         val epgKey = channel.epgId?.trim()?.takeIf(String::isNotBlank)?.let(::liveTvEpgKey)
         val nameKey = normalizeEpgChannelName(channel.name)
+        val country = liveTvChannelCountry(channel.name, channel.epgId)
         val programs = guides.firstNotNullOfOrNull { guide ->
             guide.programsByChannelId[channel.id]?.takeIf { it.isNotEmpty() }
         } ?: epgKey?.let { key ->
             guides.firstNotNullOfOrNull { guide -> guide.programsByEpgKey[key] }
         } ?: epgKey?.let { key ->
+            guides.firstNotNullOfOrNull { guide -> guide.programsOfChannel(key, country) }
+        } ?: epgKey?.let { key ->
             epgIdNameCandidates(key).firstNotNullOfOrNull { candidate ->
-                guides.firstNotNullOfOrNull { guide -> guide.epgKeysByName[candidate]?.let(guide.programsByEpgKey::get) }
+                guides.firstNotNullOfOrNull { guide -> guide.programsNamed(candidate, country) }
             }
         } ?: nameKey.takeIf(String::isNotBlank)?.let { name ->
-            guides.firstNotNullOfOrNull { guide -> guide.epgKeysByName[name]?.let(guide.programsByEpgKey::get) }
+            guides.firstNotNullOfOrNull { guide -> guide.programsNamed(name, country) }
         }
         if (!programs.isNullOrEmpty()) {
             result[channel.id] = programs
@@ -192,12 +224,14 @@ internal fun normalizeEpgChannelName(value: String): String {
     }
     val tokens = mutableListOf<String>()
     val token = StringBuilder()
-    name.forEach { char ->
+    name.forEachIndexed { index, char ->
         if (char.isLetterOrDigit()) {
             token.append(char)
         } else if (token.isNotEmpty()) {
             tokens += token.toString()
             token.clear()
+            // "ESPN+" is not ESPN.
+            if (char == '+' && name.getOrNull(index + 1)?.isLetterOrDigit() != true) tokens += "plus"
         }
     }
     if (token.isNotEmpty()) tokens += token.toString()
@@ -211,7 +245,7 @@ private val epgQualityTokens = setOf(
 )
 
 private fun epgIdNameCandidates(id: String): List<String> {
-    val trimmed = id.trim()
+    val trimmed = id.trim().substringBefore('@')
     val suffix = trimmed.substringAfterLast('.', missingDelimiterValue = "")
     val withoutCountry = if (suffix.length in 2..3 && suffix.all(Char::isLetter)) {
         trimmed.substringBeforeLast('.')

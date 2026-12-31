@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="live_tv_recently_watched">Recently watched</string>
+    <string name="live_tv_guide_no_listings">No listings</string>
+    <string name="live_tv_language_title">Channel language</string>
+    <string name="live_tv_language_all">All languages</string>
+    <string name="live_tv_language_unknown">Language not listed</string>
+    <string name="live_tv_language_search_placeholder">Search languages</string>
+    <string name="live_tv_language_no_matches">No matching languages</string>
 </resources>

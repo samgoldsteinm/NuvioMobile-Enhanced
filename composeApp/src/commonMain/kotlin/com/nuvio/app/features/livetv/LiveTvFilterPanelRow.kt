@@ -407,7 +407,7 @@ private fun LiveTvCategoryOptionsSheet(
 }
 
 @Composable
-private fun LiveTvFilterSheetRow(
+internal fun LiveTvFilterSheetRow(
     title: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -450,6 +450,6 @@ private fun LiveTvFilterSheetRow(
 }
 
 @Composable
-private fun LiveTvFilterSheetDivider() {
+internal fun LiveTvFilterSheetDivider() {
     HorizontalDivider(color = MaterialTheme.nuvio.colors.borderSubtle.copy(alpha = 0.7f))
 }

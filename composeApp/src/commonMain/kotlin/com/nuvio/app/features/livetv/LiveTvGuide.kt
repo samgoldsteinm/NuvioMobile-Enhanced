@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.nuvio
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.live_tv_guide_no_listings
+import org.jetbrains.compose.resources.stringResource
 
 internal const val LIVE_TV_GUIDE_SLOT_MILLIS = 30L * 60L * 1000L
 internal const val LIVE_TV_GUIDE_WINDOW_MILLIS = 12L * 60L * 60L * 1000L
@@ -54,6 +57,18 @@ private val LiveTvGuideTimelineWidth: Dp get() = minutesToDp(LIVE_TV_GUIDE_WINDO
 internal fun liveTvGuideHasPrograms(programs: List<LiveTvEpgProgram>?, windowStart: Long): Boolean {
     val windowEnd = windowStart + LIVE_TV_GUIDE_WINDOW_MILLIS
     return programs?.any { it.endMillis > windowStart && it.startMillis < windowEnd } == true
+}
+
+/** Favorites first, then the channels with listings. The others follow, so every channel can be found here. */
+internal fun liveTvGuideChannels(
+    channels: List<LiveTvChannel>,
+    epgPrograms: Map<String, List<LiveTvEpgProgram>>,
+    windowStart: Long,
+    favoriteChannelIds: Set<String>,
+): List<LiveTvChannel> {
+    if (epgPrograms.isEmpty()) return emptyList()
+    val (listed, unlisted) = channels.partition { liveTvGuideHasPrograms(epgPrograms[it.id], windowStart) }
+    return (listed + unlisted).sortedByDescending { it.id in favoriteChannelIds }
 }
 
 @Composable
@@ -196,6 +211,26 @@ private fun LiveTvGuideRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp),
             )
+        }
+        if (!liveTvGuideHasPrograms(programs, windowStart)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LiveTvTileColor)
+                    .clickable(onClick = onChannelClick)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = stringResource(Res.string.live_tv_guide_no_listings),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.colors.textMuted,
+                    maxLines = 1,
+                )
+            }
+            return@Row
         }
         Box(
             modifier = Modifier

@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.features.livetv.LiveTvChannel
+import com.nuvio.app.features.livetv.inLiveTvLanguage
 import com.nuvio.app.features.livetv.LiveTvEpgProgram
 import com.nuvio.app.features.livetv.LiveTvEpgProgressBar
 import com.nuvio.app.features.livetv.LiveTvRepository
@@ -101,6 +102,10 @@ fun PlayerLiveChannelsPanel(
     }
     val liveTvUiState by LiveTvRepository.uiState.collectAsStateWithLifecycle()
     val favoriteChannelIds = liveTvUiState.favoriteChannelIds
+    @Suppress("NAME_SHADOWING")
+    val channels = remember(channels, liveTvUiState.channelLanguage) {
+        channels.inLiveTvLanguage(liveTvUiState.channelLanguage)
+    }
     val epgNowMillis = rememberLiveTvEpgNowMillis()
     val colorScheme = MaterialTheme.colorScheme
     val listState = rememberLazyListState()

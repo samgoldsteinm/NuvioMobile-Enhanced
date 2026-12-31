@@ -16,6 +16,8 @@ data class LiveTvChannel(
     val epgId: String? = null,
     val drm: PlaybackDrm? = null,
     val catchup: LiveTvCatchup? = null,
+    /** Three letter codes, empty when the playlist gives no hint. */
+    val languages: List<String> = emptyList(),
 )
 
 data class LiveTvEpgProgram(
@@ -83,6 +85,7 @@ data class LiveTvUiState(
     val lastWatchedChannelId: String? = null,
     val recentChannelIds: List<String> = emptyList(),
     val isChannelGridEnabled: Boolean = false,
+    val channelLanguage: String = "",
     val toggledChannelGroups: Set<String> = emptySet(),
     val isNavigationEnabled: Boolean = true,
     val isLoading: Boolean = false,
