@@ -27,6 +27,7 @@ object AndroidAppUpdaterPlatform {
     private const val preferencesName = "nuvio_updater"
     private const val ignoredTagKey = "ignored_release_tag"
     private const val updateChannelKey = "update_channel"
+    private const val automaticUpdatesKey = "automatic_updates"
     private const val whatsNewCacheKey = "whats_new_cache"
 
     private val httpClient = OkHttpClient.Builder()
@@ -65,6 +66,14 @@ object AndroidAppUpdaterPlatform {
     fun setUpdateChannel(channel: String) {
         preferences().edit().putString(updateChannelKey, channel).apply()
     }
+
+    var automaticUpdates: Boolean
+        get() = preferences().getBoolean(automaticUpdatesKey, true)
+        set(value) {
+            preferences().edit().putBoolean(automaticUpdatesKey, value).apply()
+        }
+
+    fun scheduleAutomaticUpdates() = AutomaticUpdates.schedule(requireContext(), automaticUpdates)
 
     fun getWhatsNewCache(): String? = preferences().getString(whatsNewCacheKey, null)
 

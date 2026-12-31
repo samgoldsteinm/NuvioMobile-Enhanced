@@ -82,6 +82,7 @@ class AppUpdaterController internal constructor(
             return
         }
         autoCheckStarted = true
+        AppUpdaterPlatform.scheduleAutomaticUpdates()
         checkForUpdates(force = false, showNoUpdateFeedback = false)
     }
 

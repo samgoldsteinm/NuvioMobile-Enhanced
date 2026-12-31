@@ -2,4 +2,7 @@
 <resources>
     <string name="updates_message_ready_share">Downloaded. Tap Install and choose your sideloading app.</string>
     <string name="updates_download_in_browser">Download in browser</string>
+    <string name="updates_automatic_title">Automatic updates</string>
+    <string name="updates_automatic_description">Installs new versions on Wi-Fi while you are not using the device</string>
+    <string name="updates_automatic_permission">Turn on, then allow Nuvio to install apps. Android asks this once.</string>
 </resources>

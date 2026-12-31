@@ -30,6 +30,13 @@ expect object AppUpdaterPlatform {
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ): Result<String>
 
+    /** Whether updates can install by themselves while the device is not in use. */
+    val supportsAutomaticUpdates: Boolean
+
+    var automaticUpdates: Boolean
+
+    fun scheduleAutomaticUpdates()
+
     fun canRequestPackageInstalls(): Boolean
 
     fun openUnknownSourcesSettings()

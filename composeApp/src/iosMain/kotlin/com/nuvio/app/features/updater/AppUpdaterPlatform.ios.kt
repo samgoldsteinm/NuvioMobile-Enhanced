@@ -44,6 +44,14 @@ actual object AppUpdaterPlatform {
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ): Result<String> = IosUpdateDownloads.download(assetUrl, assetName, onProgress)
 
+    actual val supportsAutomaticUpdates: Boolean = false
+
+    actual var automaticUpdates: Boolean
+        get() = false
+        set(_) = Unit
+
+    actual fun scheduleAutomaticUpdates() = Unit
+
     actual fun canRequestPackageInstalls(): Boolean = true
 
     actual fun openUnknownSourcesSettings() = Unit

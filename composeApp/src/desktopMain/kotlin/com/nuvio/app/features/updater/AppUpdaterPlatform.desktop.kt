@@ -35,6 +35,14 @@ actual object AppUpdaterPlatform {
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ): Result<String> = Result.failure(IllegalStateException(getString(Res.string.updates_not_available)))
 
+    actual val supportsAutomaticUpdates: Boolean = false
+
+    actual var automaticUpdates: Boolean
+        get() = false
+        set(_) = Unit
+
+    actual fun scheduleAutomaticUpdates() = Unit
+
     actual fun canRequestPackageInstalls(): Boolean = false
 
     actual fun openUnknownSourcesSettings() = Unit

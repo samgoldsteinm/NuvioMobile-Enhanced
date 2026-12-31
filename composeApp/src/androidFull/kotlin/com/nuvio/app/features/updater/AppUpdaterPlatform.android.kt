@@ -39,6 +39,18 @@ actual object AppUpdaterPlatform {
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ): Result<String> = AndroidAppUpdaterPlatform.downloadApk(assetUrl, assetName, onProgress)
 
+    actual val supportsAutomaticUpdates: Boolean
+        get() = AutomaticUpdates.isSupported
+
+    actual var automaticUpdates: Boolean
+        get() = AndroidAppUpdaterPlatform.automaticUpdates
+        set(value) {
+            AndroidAppUpdaterPlatform.automaticUpdates = value
+            scheduleAutomaticUpdates()
+        }
+
+    actual fun scheduleAutomaticUpdates() = AndroidAppUpdaterPlatform.scheduleAutomaticUpdates()
+
     actual fun canRequestPackageInstalls(): Boolean = AndroidAppUpdaterPlatform.canRequestPackageInstalls()
 
     actual fun openUnknownSourcesSettings() {
