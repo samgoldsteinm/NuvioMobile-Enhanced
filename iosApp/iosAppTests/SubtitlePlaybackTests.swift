@@ -1,7 +1,7 @@
 import XCTest
 import UIKit
 import ComposeApp
-@testable import Nuvio
+@testable import Nuvio_Enhanced
 
 @MainActor
 final class SubtitlePlaybackTests: XCTestCase {
@@ -42,7 +42,7 @@ final class SubtitlePlaybackTests: XCTestCase {
         window.rootViewController = MainViewControllerKt.ScreenViewController(
             route: PlayerRoute(launchId: launchId, title: "Subtitle test"),
             onNavigate: { _, _ in }, onGoBack: {}, onReplace: { _ in }, onActivate: { _ in },
-            appGateController: AppGateController(), verticalBar: VerticalBar(), hinge: Hinge(),
+            appGateController: AppGateController(), useNativeTabBar: false, useTabletFloatingTabBar: false, verticalBar: VerticalBar(), hinge: Hinge(),
             libraryToolbarItem: LibraryToolbarItem()
         )
         window.makeKeyAndVisible()
@@ -107,7 +107,7 @@ final class SubtitlePlaybackTests: XCTestCase {
             outlineColor: 0xFF00000000000000, outlineEnabled: outline, outlineWidth: 2,
             bold: false, fontSizeSp: 28, bottomOffset: 20, stripSdh: false,
             useForcedSubtitles: false, showOnlyPreferredLanguages: false,
-            appearance: SubtitleAppearance(fontId: font, backgroundRadius: radius, shadowEnabled: true, shadowOpacity: 80, shadowSize: 3)
+            appearance: SubtitleAppearance(fontId: font, backgroundRadius: radius, shadowEnabled: true, shadowOpacity: 80, shadowSize: 3, outlineBlur: 0, customizeAss: false, backgroundPerLine: true)
         )
     }
 
