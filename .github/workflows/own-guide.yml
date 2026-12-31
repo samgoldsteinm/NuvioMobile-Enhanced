@@ -12,6 +12,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  players:
+    name: Check both players
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: git submodule update --init --depth 1 MPVKit
+      - name: Pick a simulator
+        run: |
+          id="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          phones = [d["udid"] for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
+          print(phones[-1])')"
+          echo "SIMULATOR=${id}" >> "${GITHUB_ENV}"
+          xcrun simctl boot "${id}" || true
+
+      - name: Check that both players link and play
+        working-directory: iosApp/PlayerProbe
+        run: |
+          set -o pipefail
+          xcodebuild -list | tee "${RUNNER_TEMP}/schemes.log"
+          scheme=PlayerProbe
+          if grep -q 'PlayerProbe-Package' "${RUNNER_TEMP}/schemes.log"; then scheme=PlayerProbe-Package; fi
+          xcodebuild test -scheme "${scheme}" -destination "id=${SIMULATOR}" \
+            -derivedDataPath "${RUNNER_TEMP}/probe" 2>&1 | tee "${RUNNER_TEMP}/probe.log" \
+            | grep -E "PROBE|error|warning: .*(duplicate|implemented in both)|Test (Case|Suite)|\*\*"
+          kit="$(find "${RUNNER_TEMP}/probe/Build/Products" -path '*PlayerEngineKit.framework/PlayerEngineKit' -print -quit)"
+          nm -m "${kit}" | grep -E ' _avcodec_open2 | _dovi_parse_rpu'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: player-check-logs-${{ github.sha }}
+          path: ${{ runner.temp }}/*.log
+          retention-days: 7
+
   ios:
     name: Build unsigned full Release IPA
     runs-on: xcode-27
@@ -96,19 +131,6 @@ jobs:
           print(phones[-1])')"
           echo "SIMULATOR=${id}" >> "${GITHUB_ENV}"
           xcrun simctl boot "${id}" || true
-
-      - name: Check that both players link and play
-        working-directory: iosApp/PlayerProbe
-        run: |
-          set -o pipefail
-          xcodebuild -list | tee "${RUNNER_TEMP}/schemes.log"
-          scheme=PlayerProbe
-          if grep -q 'PlayerProbe-Package' "${RUNNER_TEMP}/schemes.log"; then scheme=PlayerProbe-Package; fi
-          xcodebuild test -scheme "${scheme}" -destination "id=${SIMULATOR}" \
-            -derivedDataPath "${RUNNER_TEMP}/probe" 2>&1 | tee "${RUNNER_TEMP}/probe.log" \
-            | grep -E "PROBE|error|warning: .*(duplicate|implemented in both)|Test (Case|Suite)|\*\*"
-          kit="$(find "${RUNNER_TEMP}/probe/Build/Products" -path '*PlayerEngineKit.framework/PlayerEngineKit' -print -quit)"
-          nm -m "${kit}" | grep -E ' _avcodec_open2 | _dovi_parse_rpu'
 
       - name: Build the app and its player tests for the simulator
         run: |

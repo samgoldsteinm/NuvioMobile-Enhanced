@@ -1,5 +1,5 @@
-import Libavcodec
 import Libmpv
+import MpvMedia
 import PlayerEngineKit
 import XCTest
 
@@ -12,11 +12,26 @@ final class PlayerProbeTests: XCTestCase {
     }
 
     func testBothPlayersPlayWithTheirOwnFFmpeg() async throws {
-        print("PROBE mpv FFmpeg: \(String(cString: av_version_info())) lavc \(avcodec_version() >> 16)")
+        print("PROBE mpv FFmpeg: \(MpvFFmpeg.ffmpegVersion)")
         EngineLog.handler = { print("PROBE engine: \($0)") }
         try await playDolby()
         try await playMpv()
         try await playDolby()
+    }
+
+    func testHelpersReadVideoAndAudio() {
+        let preview = FFmpegSeekPreview(url: video.absoluteString, headers: [:])
+        let picture = preview.frameJpeg(positionMs: 3_000, maxWidth: 160)
+        XCTAssertGreaterThan(picture?.count ?? 0, 500, preview.lastError() ?? "")
+        print("PROBE picture: \(preview.describe() ?? "")")
+        preview.close()
+        XCTAssertTrue(MpvFFmpeg.hasAudioFilter("acompressor"))
+        let result = AudioSyncSpotDecoder(url: video.path, headers: [:], audioLanguage: nil).read(
+            spotsMs: [1_000], spotMs: 2_000, targetBytes: 1 << 20, maxBytes: 1 << 24, minSpotMs: 500,
+            sink: AudioSyncSpotSink(isCancelled: { false }, onPcm: { _, _, _, _ in }, onSpotEnd: {})
+        )
+        print("PROBE audio: \(result)")
+        XCTAssertEqual(result.sampled, 1, result.failure ?? "")
     }
 
     private func playDolby() async throws {

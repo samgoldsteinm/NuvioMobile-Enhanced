@@ -11,6 +11,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../MPVKit"),
         .package(path: "../PlayerEngineKit"),
+        .package(path: "../MpvMedia"),
     ],
     targets: [
         .target(name: "PlayerProbe"),
@@ -19,6 +20,7 @@ let package = Package(
             dependencies: [
                 .product(name: "MPVKit", package: "MPVKit"),
                 .product(name: "PlayerEngineKit", package: "PlayerEngineKit"),
+                .product(name: "MpvMedia", package: "MpvMedia"),
             ]
         ),
     ],

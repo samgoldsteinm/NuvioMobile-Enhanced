@@ -13,6 +13,7 @@
 		5950F0BCA7E4790326ACD8ED /* captions.srt in Resources */ = {isa = PBXBuildFile; fileRef = E27F0F006756F30DE4E82AEC /* captions.srt */; };
 		7397CF462F80FE3A00AC0F84 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F6A7B8C9D0E1F2 /* MPVKit */; };
 		B1C2D3E4F5A6B7C8D9E0F201 /* PlayerEngineKit in Frameworks */ = {isa = PBXBuildFile; productRef = B1C2D3E4F5A6B7C8D9E0F111 /* PlayerEngineKit */; };
+		B1C2D3E4F5A6B7C8D9E0F202 /* MpvMedia in Frameworks */ = {isa = PBXBuildFile; productRef = B1C2D3E4F5A6B7C8D9E0F112 /* MpvMedia */; };
 		00D03D91225651D5731ABC43 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = E603BFE30915ECF4124745D6 /* sherpa-onnx */; };
 		C775C0E7A7F486CE63FEB866 /* SubtitlePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C2673A436033CC351728D43 /* SubtitlePlaybackTests.swift */; };
 		E13BB6F776079BECB1C385AE /* styled.ass in Resources */ = {isa = PBXBuildFile; fileRef = 392AF87E6B301A2EF4CDCAC6 /* styled.ass */; };
@@ -115,6 +116,7 @@
 			files = (
 				7397CF462F80FE3A00AC0F84 /* MPVKit in Frameworks */,
 				B1C2D3E4F5A6B7C8D9E0F201 /* PlayerEngineKit in Frameworks */,
+				B1C2D3E4F5A6B7C8D9E0F202 /* MpvMedia in Frameworks */,
 				00D03D91225651D5731ABC43 /* sherpa-onnx in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -255,6 +257,7 @@
 			packageProductDependencies = (
 				A1B2C3D4E5F6A7B8C9D0E1F2 /* MPVKit */,
 				B1C2D3E4F5A6B7C8D9E0F111 /* PlayerEngineKit */,
+				B1C2D3E4F5A6B7C8D9E0F112 /* MpvMedia */,
 				E603BFE30915ECF4124745D6 /* sherpa-onnx */,
 			);
 			productName = iosApp;
@@ -291,6 +294,7 @@
 			packageReferences = (
 				F1E2D3C4B5A6F7E8D9C0B1A2 /* XCLocalSwiftPackageReference "../MPVKit" */,
 				B1C2D3E4F5A6B7C8D9E0F101 /* XCLocalSwiftPackageReference "PlayerEngineKit" */,
+				B1C2D3E4F5A6B7C8D9E0F102 /* XCLocalSwiftPackageReference "MpvMedia" */,
 				75DBC0B8F3AD53303D6E38D2 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -779,6 +783,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = PlayerEngineKit;
 		};
+		B1C2D3E4F5A6B7C8D9E0F102 /* XCLocalSwiftPackageReference "MpvMedia" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = MpvMedia;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -807,6 +815,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B1C2D3E4F5A6B7C8D9E0F101 /* XCLocalSwiftPackageReference "PlayerEngineKit" */;
 			productName = PlayerEngineKit;
+		};
+		B1C2D3E4F5A6B7C8D9E0F112 /* MpvMedia */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B1C2D3E4F5A6B7C8D9E0F102 /* XCLocalSwiftPackageReference "MpvMedia" */;
+			productName = MpvMedia;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

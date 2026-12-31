@@ -4,7 +4,7 @@ import UIKit
 import AVFoundation
 import Metal
 import Libmpv
-import Libavfilter
+import MpvMedia
 import ComposeApp
 
 // MARK: - Player Bridge Implementation (Kotlin protocol conformance)
@@ -1812,7 +1812,7 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     static let nightModeSupported: Bool = {
-        let supported = avfilter_get_by_name("acompressor") != nil && avfilter_get_by_name("alimiter") != nil
+        let supported = MpvFFmpeg.hasAudioFilter("acompressor") && MpvFFmpeg.hasAudioFilter("alimiter")
         if !supported {
             InAppLogBridge.shared.warn(
                 tag: "MPV/iOS",
