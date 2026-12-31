@@ -780,16 +780,16 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 7.87.0;
+				kind = exactVersion;
+				version = 7.87.0;
 			};
 		};
 		B1C2D3E4F5A6B7C8D9E0F101 /* XCRemoteSwiftPackageReference "FFmpegBuild" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/superuser404notfound/FFmpegBuild";
 			requirement = {
-				kind = upToNextMinorVersion;
-				minimumVersion = 4.4.0;
+				kind = exactVersion;
+				version = 4.4.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
