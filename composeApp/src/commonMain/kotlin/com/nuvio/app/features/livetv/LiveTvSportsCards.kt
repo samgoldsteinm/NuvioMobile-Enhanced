@@ -1,5 +1,6 @@
 package com.nuvio.app.features.livetv
 
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.nuvioScreenSideBleed
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
@@ -78,7 +79,7 @@ internal fun sportsDayLabel(offset: Int): String = when (offset) {
 
 @Composable
 private fun sportsStartLabel(startMillis: Long): String {
-    val time = formatLiveTvEpgTime(startMillis)
+    val time = formatLocalTime(startMillis)
     val day = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(TimeZone.currentSystemDefault()).date.toEpochDays().toLong()
     val offset = (day - liveTvSportsToday()).toInt()
     return if (offset == 0) time else "${sportsDayLabel(offset)} · $time"
@@ -511,7 +512,7 @@ internal fun formatSportsStart(
     val zone = TimeZone.currentSystemDefault()
     val start = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(zone)
     val today = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(zone).date
-    val time = formatLiveTvEpgTime(startMillis)
+    val time = formatLocalTime(startMillis)
     if (start.date == today) return time
     return "${formatDateSkeleton(start.date.toString(), localeTag, "Md")} $time"
 }

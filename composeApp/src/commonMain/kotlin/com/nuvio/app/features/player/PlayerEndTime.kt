@@ -11,8 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.nuvioTypeScale
-import com.nuvio.app.features.livetv.formatLiveTvEpgTime
 import kotlinx.coroutines.delay
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_ends_at
@@ -43,7 +43,7 @@ internal fun PlayerEndTimeLabel(
     val nowMs = pausedTick.let { Clock.System.now().toEpochMilliseconds() }
     val endAtMs = nowMs + (remainingMs / speed).toLong()
     Text(
-        text = stringResource(Res.string.compose_player_ends_at, formatLiveTvEpgTime(endAtMs)),
+        text = stringResource(Res.string.compose_player_ends_at, formatLocalTime(endAtMs)),
         style = MaterialTheme.nuvioTypeScale.labelSm.copy(
             fontSize = metrics.metadataSize,
             fontWeight = FontWeight.Medium,

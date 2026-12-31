@@ -517,6 +517,14 @@ internal fun settingsSearchEntries(
         section = stringResource(Res.string.settings_appearance_section_display),
     )
     addRow(
+        page = SettingsPage.Appearance,
+        key = "clock-format",
+        title = stringResource(Res.string.settings_clock_format),
+        description = stringResource(Res.string.settings_clock_format_12),
+        pageLabel = appearancePage,
+        section = stringResource(Res.string.settings_appearance_section_display),
+    )
+    addRow(
         page = SettingsPage.Advanced,
         key = "remember-last-profile",
         title = stringResource(Res.string.settings_advanced_remember_last_profile),

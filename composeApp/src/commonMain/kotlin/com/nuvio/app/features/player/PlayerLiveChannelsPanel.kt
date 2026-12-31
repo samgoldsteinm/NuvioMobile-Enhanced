@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.features.livetv.LiveTvChannel
 import com.nuvio.app.features.livetv.inLiveTvLanguage
@@ -67,7 +68,6 @@ import com.nuvio.app.features.livetv.LiveTvEpgProgram
 import com.nuvio.app.features.livetv.LiveTvEpgProgressBar
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.currentProgram
-import com.nuvio.app.features.livetv.formatLiveTvEpgTime
 import com.nuvio.app.features.livetv.nextProgram
 import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
 import kotlinx.coroutines.launch
@@ -637,7 +637,7 @@ private fun LiveChannelRow(
             }
             if (currentProgram != null) {
                 Text(
-                    text = "${formatLiveTvEpgTime(currentProgram.startMillis)} · ${currentProgram.title}",
+                    text = "${formatLocalTime(currentProgram.startMillis)} · ${currentProgram.title}",
                     color = colorScheme.onSurface.copy(alpha = 0.85f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -655,7 +655,7 @@ private fun LiveChannelRow(
             }
             if (nextProgram != null) {
                 Text(
-                    text = "${stringResource(Res.string.live_tv_epg_next)} ${formatLiveTvEpgTime(nextProgram.startMillis)} · ${nextProgram.title}",
+                    text = "${stringResource(Res.string.live_tv_epg_next)} ${formatLocalTime(nextProgram.startMillis)} · ${nextProgram.title}",
                     color = colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     maxLines = 1,

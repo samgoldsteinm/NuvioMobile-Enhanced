@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import com.nuvio.app.core.format.DeviceClock
 import com.nuvio.app.core.sync.decodeSyncBoolean
 import com.nuvio.app.core.sync.decodeSyncString
 import com.nuvio.app.core.sync.encodeSyncBoolean
@@ -29,6 +30,7 @@ actual object ThemeSettingsStorage {
     private const val localNavBarStyleKey = "enhanced_local_nav_bar_style"
     private const val localNavBarPositionKey = "enhanced_local_nav_bar_position"
     private const val localNavBarGlassKey = "enhanced_local_nav_bar_glass"
+    private const val localClockFormatKey = "enhanced_local_clock_format"
     private const val localLiquidGlassEffectsKey = "enhanced_local_liquid_glass_effects"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
     private const val navBarDefaultIconColorEnabledKey = "enhanced_local_nav_bar_default_icon_color_enabled"
@@ -49,6 +51,7 @@ actual object ThemeSettingsStorage {
 
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        DeviceClock.initialize(context)
         applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
     }
 
@@ -240,6 +243,10 @@ actual object ThemeSettingsStorage {
             ?.putBoolean(ProfileScopedKey.of(localLiquidGlassEffectsKey), enabled)
             ?.apply()
     }
+
+    actual fun loadClockFormat(): String? = loadRawString(localClockFormatKey)
+
+    actual fun saveClockFormat(code: String) = saveRawString(localClockFormatKey, code)
 
     private fun loadRawString(key: String): String? =
         preferences?.getString(ProfileScopedKey.of(key), null)

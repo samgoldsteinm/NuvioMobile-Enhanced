@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_clock_format">Clock</string>
+    <string name="settings_clock_format_device">Same as this device</string>
+    <string name="settings_clock_format_12">12-hour (3:30 PM)</string>
+    <string name="settings_clock_format_24">24-hour (15:30)</string>
+</resources>

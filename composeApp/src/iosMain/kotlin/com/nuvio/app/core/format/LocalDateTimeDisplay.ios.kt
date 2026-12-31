@@ -6,12 +6,7 @@ import platform.Foundation.NSDateFormatterNoStyle
 import platform.Foundation.NSDateFormatterShortStyle
 import platform.Foundation.dateWithTimeIntervalSince1970
 
-actual fun formatLocalDateTime(epochMs: Long): String = NSDateFormatter().apply {
+internal actual fun formatLocalDate(epochMs: Long): String = NSDateFormatter().apply {
     dateStyle = NSDateFormatterShortStyle
-    timeStyle = NSDateFormatterShortStyle
-}.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1_000.0))
-
-actual fun formatLocalTime(epochMs: Long): String = NSDateFormatter().apply {
-    dateStyle = NSDateFormatterNoStyle
-    timeStyle = NSDateFormatterShortStyle
+    timeStyle = NSDateFormatterNoStyle
 }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1_000.0))

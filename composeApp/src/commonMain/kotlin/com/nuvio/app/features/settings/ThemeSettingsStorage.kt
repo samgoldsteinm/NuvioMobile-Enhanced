@@ -40,6 +40,8 @@ internal expect object ThemeSettingsStorage {
     fun saveNavBarGlass(value: String)
     fun loadLiquidGlassEffectsEnabled(): Boolean?
     fun saveLiquidGlassEffectsEnabled(enabled: Boolean)
+    fun loadClockFormat(): String?
+    fun saveClockFormat(code: String)
     fun exportToSyncPayload(): JsonObject
     fun replaceFromSyncPayload(payload: JsonObject)
 }
