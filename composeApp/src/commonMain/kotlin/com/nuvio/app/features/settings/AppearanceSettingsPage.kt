@@ -131,6 +131,8 @@ internal fun LazyListScope.appearanceSettingsContent(
                     onClick = { showLanguageSheet = true },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
+                ClockFormatSettingsRow(isTablet = isTablet)
+                SettingsGroupDivider(isTablet = isTablet)
                 AppFontSettingsRow(isTablet = isTablet)
             }
         }

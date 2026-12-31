@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.nuvio
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.live_tv_guide_no_listings
@@ -99,7 +100,7 @@ internal fun LiveTvGuideTimeRuler(
                 repeat(slots) { index ->
                     val slotStart = windowStart + index * LIVE_TV_GUIDE_SLOT_MILLIS
                     Text(
-                        text = formatLiveTvEpgTime(slotStart),
+                        text = formatLocalTime(slotStart),
                         style = MaterialTheme.typography.labelMedium,
                         color = tokens.colors.textMuted,
                         modifier = Modifier

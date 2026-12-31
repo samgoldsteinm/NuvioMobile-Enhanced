@@ -27,6 +27,7 @@ actual object ThemeSettingsStorage {
     private const val localNavBarStyleKey = "enhanced_local_nav_bar_style"
     private const val localNavBarPositionKey = "enhanced_local_nav_bar_position"
     private const val localNavBarGlassKey = "enhanced_local_nav_bar_glass"
+    private const val localClockFormatKey = "enhanced_local_clock_format"
     private const val localLiquidGlassEffectsKey = "enhanced_local_liquid_glass_effects"
     private const val localTabletTabBarBehaviorKey = "enhanced_local_tablet_tab_bar_behavior"
     private const val tabletTabBarBehaviorDefault = "off"
@@ -259,6 +260,10 @@ actual object ThemeSettingsStorage {
     actual fun saveLiquidGlassEffectsEnabled(enabled: Boolean) {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(localLiquidGlassEffectsKey))
     }
+
+    actual fun loadClockFormat(): String? = loadRawString(localClockFormatKey)
+
+    actual fun saveClockFormat(code: String) = saveRawString(localClockFormatKey, code)
 
     private fun loadRawString(key: String): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(key))
