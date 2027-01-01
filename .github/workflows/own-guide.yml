@@ -128,7 +128,7 @@ jobs:
             -IDEBuildingContinueBuildingAfterErrors=YES \
             -project iosApp/iosApp.xcodeproj -scheme SubtitleTests -configuration Debug \
             -destination "id=${SIMULATOR}" -derivedDataPath "${RUNNER_TEMP}/tests" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "${RUNNER_TEMP}/build-tests.log" | tail -400 || ready=false
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= 2>&1 | tee "${RUNNER_TEMP}/build-tests.log" | tail -400 || ready=false
           app="${RUNNER_TEMP}/tests/Build/Products/Debug-iphonesimulator/Nuvio Enhanced.app"
           # A broken app stops here; broken tests still let the IPA build and fail the run at the end.
           [[ -x "${app}/Nuvio Enhanced" ]] || { echo "error: the app was not built" >&2; exit 1; }
