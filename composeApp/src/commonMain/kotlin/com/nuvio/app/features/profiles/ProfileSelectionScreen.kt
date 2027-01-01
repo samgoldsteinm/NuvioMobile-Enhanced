@@ -109,7 +109,6 @@ fun ProfileSelectionScreen(
         if (
             !isEditMode &&
             profile.profileIndex != activeProfileIndex &&
-            profile.profileIndex == 1 &&
             profile.pinEnabled
         ) {
             biometricAuthenticating = true

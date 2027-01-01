@@ -130,7 +130,7 @@ object ProfileRepository {
             activeProfileIndex = 1
             (1..MAX_PROFILES).forEach { ProfilePinCacheStorage.removePayload(it) }
             withContext(Dispatchers.IO) {
-                ProfileBiometricAuth.disable(1, stored.userId)
+                (1..MAX_PROFILES).forEach { ProfileBiometricAuth.disable(it, stored.userId) }
             }
             return
         }
@@ -727,15 +727,15 @@ object ProfileRepository {
                 if (!pinCacheRemoved) {
                     log.w { "Unable to confirm local PIN-cache removal for profile $profileIndex" }
                 }
-                if (profileIndex == 1 && accountUserId.isNotBlank()) {
-                    // PIN state can change remotely. A primary profile whose PIN is gone
+                if (accountUserId.isNotBlank()) {
+                    // PIN state can change remotely. A profile whose PIN is gone
                     // must not retain a stale biometric credential on this device.
                     val biometricRemoved = ProfileBiometricAuth.disable(
-                        1,
+                        profileIndex,
                         profile?.userId.orEmpty().ifBlank { accountUserId },
                     )
                     if (!biometricRemoved) {
-                        log.w { "Unable to confirm biometric-credential removal for the primary profile" }
+                        log.w { "Unable to confirm biometric-credential removal for profile $profileIndex" }
                     }
                 }
                 continue

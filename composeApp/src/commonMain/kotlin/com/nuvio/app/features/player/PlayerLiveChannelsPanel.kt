@@ -63,11 +63,11 @@ import coil3.compose.AsyncImage
 import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.features.livetv.LiveTvChannel
-import com.nuvio.app.features.livetv.inLiveTvLanguage
+import com.nuvio.app.features.livetv.LiveTvMergedChannels
 import com.nuvio.app.features.livetv.isInLiveTvCategory
 import com.nuvio.app.features.livetv.isLiveTvCategoryHidden
 import com.nuvio.app.features.livetv.liveTvAddonCategories
-import com.nuvio.app.features.livetv.mergedLiveTvChannels
+import com.nuvio.app.features.livetv.rememberShownLiveTvChannels
 import com.nuvio.app.features.livetv.sources
 import com.nuvio.app.features.livetv.withEverySource
 import com.nuvio.app.features.livetv.LiveTvEpgProgram
@@ -107,10 +107,8 @@ fun PlayerLiveChannelsPanel(
         if (visible) LiveTvRepository.ensureChannelsLoaded()
     }
     val liveTvUiState by LiveTvRepository.uiState.collectAsStateWithLifecycle()
-    val merged = remember(channels, liveTvUiState.channelLanguage) {
-        channels.inLiveTvLanguage(liveTvUiState.channelLanguage)
-            .mergedLiveTvChannels()
-    }
+    val filtered = rememberShownLiveTvChannels(state = liveTvUiState, channels = channels)
+    val merged = filtered?.merged ?: remember { LiveTvMergedChannels(emptyList()) }
     @Suppress("NAME_SHADOWING")
     val channels = merged.channels
     val favoriteChannelIds = remember(merged, liveTvUiState.favoriteChannelIds) { merged.favorites(liveTvUiState.favoriteChannelIds) }

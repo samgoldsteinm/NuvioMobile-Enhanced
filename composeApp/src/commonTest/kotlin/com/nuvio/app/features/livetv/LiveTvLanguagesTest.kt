@@ -45,10 +45,10 @@ class LiveTvLanguagesTest {
     @Test
     fun channelsWithoutALanguageCanComeAlong() {
         val all = listOf("eng", "", "spa").map { LiveTvChannel(id = it, name = it, streamUrl = it, languages = listOf(it).filter(String::isNotEmpty)) }
-        assertEquals(listOf("eng"), all.inLiveTvLanguage("eng-").map { it.id })
-        assertEquals(listOf("eng", ""), all.inLiveTvLanguage("eng").map { it.id })
-        assertEquals(3, all.inLiveTvLanguage("-").size)
-        assertEquals(3, all.inLiveTvLanguage("kor-").size)
+        assertEquals(listOf("eng"), all.inLanguage("eng-").map { it.id })
+        assertEquals(listOf("eng", ""), all.inLanguage("eng").map { it.id })
+        assertEquals(3, all.inLanguage("-").size)
+        assertEquals(3, all.inLanguage("kor-").size)
         assertEquals("eng-", liveTvLanguageChoice("eng").copy(withUnknown = false).saved)
         assertEquals("eng", liveTvLanguageChoice("eng-").copy(withUnknown = true).saved)
     }
@@ -74,16 +74,18 @@ class LiveTvLanguagesTest {
         )
         val all = channels.withPublicLanguages(known)
 
-        assertEquals(listOf("CNN.us@SD", "Cinco.us@HD"), all.inLiveTvLanguage("eng-").map { it.id })
-        assertEquals(listOf("Odd.xx@SD"), all.inLiveTvLanguage(LIVE_TV_LANGUAGE_UNKNOWN).map { it.id })
-        assertEquals(3, all.inLiveTvLanguage("").size)
+        assertEquals(listOf("CNN.us@SD", "Cinco.us@HD"), all.inLanguage("eng-").map { it.id })
+        assertEquals(listOf("Odd.xx@SD"), all.inLanguage(LIVE_TV_LANGUAGE_UNKNOWN).map { it.id })
+        assertEquals(3, all.inLanguage("").size)
         // A language that went away with its playlist does not leave the screen empty.
-        assertEquals(3, all.inLiveTvLanguage("kor").size)
+        assertEquals(3, all.inLanguage("kor").size)
         assertEquals(
             listOf(LiveTvLanguageOption("eng", "English", 2), LiveTvLanguageOption("spa", "Spanish", 1), LiveTvLanguageOption("?", "Other", 1)),
-            liveTvLanguageOptions(all, "Other"),
+            all.mergedLiveTvChannels().filteredBy("", "", "Other").languages,
         )
     }
+
+    private fun List<LiveTvChannel>.inLanguage(language: String) = mergedLiveTvChannels().filteredBy(language, "").merged.channels
 
     private fun guess(name: String, group: String = "", id: String? = null, language: String? = null, country: String? = null) =
         guessLiveTvLanguages(name, group, id, language, country).firstOrNull()

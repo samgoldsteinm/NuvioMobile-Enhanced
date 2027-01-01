@@ -149,6 +149,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.live_tv_language_unknown
+import nuvio.composeapp.generated.resources.live_tv_no_filtered_channels_message
+import nuvio.composeapp.generated.resources.live_tv_region_unknown
 import nuvio.composeapp.generated.resources.live_tv_section_guide
 import nuvio.composeapp.generated.resources.live_tv_section_on_demand
 import nuvio.composeapp.generated.resources.live_tv_section_sports_hub
@@ -159,6 +161,8 @@ import nuvio.composeapp.generated.resources.collections_tab_all
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+
+private val NoLiveTvChannels = LiveTvMergedChannels(emptyList())
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -208,15 +212,17 @@ fun LiveTvScreen(
     val chooseCategoryLabel = stringResource(Res.string.live_tv_filter_choose_category)
 
     val unknownLanguageLabel = stringResource(Res.string.live_tv_language_unknown)
+    val unknownRegionLabel = stringResource(Res.string.live_tv_region_unknown)
     val allCategories = remember(uiState.channels, uncategorizedLabel) {
         liveTvCategories(uiState.channels, uncategorizedLabel)
     }
-    val languageOptions = remember(uiState.channels, unknownLanguageLabel) {
-        liveTvLanguageOptions(uiState.channels, unknownLanguageLabel)
-    }
-    val merged = remember(uiState.channels, uiState.channelLanguage) {
-        uiState.channels.inLiveTvLanguage(uiState.channelLanguage).mergedLiveTvChannels()
-    }
+    val filtered = rememberShownLiveTvChannels(
+        state = uiState,
+        unknownLanguageLabel = unknownLanguageLabel,
+        unknownRegionLabel = unknownRegionLabel,
+    )
+    val isPreparingChannels = filtered == null && uiState.channels.isNotEmpty()
+    val merged = filtered?.merged ?: NoLiveTvChannels
     val channels = merged.channels
     val favoriteChannelIds = remember(merged, uiState.favoriteChannelIds) { merged.favorites(uiState.favoriteChannelIds) }
     val recentChannelIds = remember(merged, uiState.recentChannelIds) { merged.recents(uiState.recentChannelIds) }
@@ -461,7 +467,7 @@ fun LiveTvScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, filterMode, selectedCategoryName, uiState.channelLanguage, section, vodKind, vodCategoryId, sportsHub.filter, sportsHub.day) {
+    LaunchedEffect(searchQuery, filterMode, selectedCategoryName, uiState.channelLanguage, uiState.channelRegion, section, vodKind, vodCategoryId, sportsHub.filter, sportsHub.day) {
         listState.scrollToItem(0)
     }
 
@@ -646,9 +652,12 @@ fun LiveTvScreen(
                                 else -> emptyList()
                             },
                             counts = channelChipCounts,
-                            languages = languageOptions,
+                            languages = filtered?.languages.orEmpty(),
                             selectedLanguage = uiState.channelLanguage,
                             onLanguageSelected = LiveTvRepository::setChannelLanguage,
+                            regions = filtered?.regions.orEmpty(),
+                            selectedRegion = uiState.channelRegion,
+                            onRegionSelected = LiveTvRepository::setChannelRegion,
                             allCategories = allCategories,
                             hiddenCategories = uiState.hiddenChannelGroups,
                             onHiddenCategoriesChange = LiveTvRepository::setHiddenChannelGroups,
@@ -724,7 +733,7 @@ fun LiveTvScreen(
                         },
                     )
 
-                    uiState.isEpgLoading -> liveTvLoadingItem()
+                    uiState.isEpgLoading || isPreparingChannels -> liveTvLoadingItem()
 
                     else -> item {
                         HomeEmptyStateCard(
@@ -732,7 +741,11 @@ fun LiveTvScreen(
                                 if (visibleChannels.isEmpty()) Res.string.live_tv_no_matching_channels_title else Res.string.live_tv_guide_empty_title,
                             ),
                             message = stringResource(
-                                if (visibleChannels.isEmpty()) Res.string.live_tv_no_matching_channels_message else Res.string.live_tv_guide_empty_message,
+                                when {
+                                    uiState.channels.isNotEmpty() && channels.isEmpty() -> Res.string.live_tv_no_filtered_channels_message
+                                    visibleChannels.isEmpty() -> Res.string.live_tv_no_matching_channels_message
+                                    else -> Res.string.live_tv_guide_empty_message
+                                },
                             ),
                         )
                     }
@@ -779,7 +792,7 @@ fun LiveTvScreen(
                     )
                 }
             } else when {
-                uiState.isLoading && uiState.channels.isEmpty() -> {
+                isPreparingChannels || uiState.isLoading && uiState.channels.isEmpty() -> {
                     item {
                         Box(
                             modifier = Modifier
@@ -874,7 +887,13 @@ fun LiveTvScreen(
                             item {
                                 HomeEmptyStateCard(
                                     title = stringResource(Res.string.live_tv_no_matching_channels_title),
-                                    message = stringResource(Res.string.live_tv_no_matching_channels_message),
+                                    message = stringResource(
+                                        if (uiState.channels.isNotEmpty() && channels.isEmpty()) {
+                                            Res.string.live_tv_no_filtered_channels_message
+                                        } else {
+                                            Res.string.live_tv_no_matching_channels_message
+                                        },
+                                    ),
                                 )
                             }
                         }
@@ -1216,6 +1235,9 @@ private fun LiveTvChannelControls(
     languages: List<LiveTvLanguageOption>,
     selectedLanguage: String,
     onLanguageSelected: (String) -> Unit,
+    regions: List<LiveTvLanguageOption>,
+    selectedRegion: String,
+    onRegionSelected: (String) -> Unit,
     allCategories: List<LiveTvCategoryVisibility>,
     hiddenCategories: Set<String>,
     onHiddenCategoriesChange: (Set<String>) -> Unit,
@@ -1238,9 +1260,10 @@ private fun LiveTvChannelControls(
                 onQueryChange = onSearchQueryChange,
             )
         }
-        val showLanguages = languages.size > 1
+        val showLanguages = languages.size > 1 || selectedLanguage.isNotEmpty() && languages.isNotEmpty()
+        val showRegions = regions.size > 1 || selectedRegion.isNotEmpty() && regions.isNotEmpty()
         val showCategories = allCategories.size > 1 || allCategories.any { it.key in hiddenCategories }
-        if (showLanguages || showCategories || allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
+        if (showLanguages || showRegions || showCategories || allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .nuvioScreenSideBleed()
@@ -1255,9 +1278,16 @@ private fun LiveTvChannelControls(
                 }
                 if (showLanguages) {
                     LiveTvLanguageChip(
-                        languages = languages,
-                        selectedLanguage = selectedLanguage,
-                        onLanguageSelected = onLanguageSelected,
+                        options = languages,
+                        selected = selectedLanguage,
+                        onSelected = onLanguageSelected,
+                    )
+                }
+                if (showRegions) {
+                    LiveTvRegionChip(
+                        options = regions,
+                        selected = selectedRegion,
+                        onSelected = onRegionSelected,
                     )
                 }
                 if (showCategories) {

@@ -13,6 +13,7 @@ actual object LiveTvStorage {
     private const val recentChannelIdsBlobKey = "recent_channel_ids"
     private const val channelViewModeKey = "channel_view_mode"
     private const val channelLanguageKey = "channel_language"
+    private const val channelRegionKey = "channel_region"
     private const val navigationEnabledKey = "navigation_enabled"
     private const val stalkerSettingsKey = "stalker_settings"
     private const val xtreamSettingsKey = "xtream_settings"
@@ -116,6 +117,16 @@ actual object LiveTvStorage {
         preferences
             ?.edit()
             ?.putString(ProfileScopedKey.of(channelLanguageKey), language)
+            ?.apply()
+    }
+
+    actual fun loadChannelRegion(): String? =
+        preferences?.getString(ProfileScopedKey.of(channelRegionKey), null)
+
+    actual fun saveChannelRegion(region: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(channelRegionKey), region)
             ?.apply()
     }
 

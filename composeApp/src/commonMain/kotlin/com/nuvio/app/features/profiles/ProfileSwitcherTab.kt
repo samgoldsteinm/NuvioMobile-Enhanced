@@ -171,11 +171,10 @@ fun ProfileSwitcherTab(
 
     fun chooseProfile(profile: NuvioProfile) {
         if (biometricAuthenticating) return
-        val isLockedPrimary = profile.profileIndex == 1 &&
-            profile.pinEnabled &&
+        val isLocked = profile.pinEnabled &&
             profile.userId.isNotBlank() &&
             profile.profileIndex != ProfileRepository.state.value.activeProfile?.profileIndex
-        if (!isLockedPrimary) {
+        if (!isLocked) {
             routeProfileNormally(profile)
             return
         }
@@ -418,11 +417,10 @@ fun NativeProfileSwitcherPopup(
 
     fun chooseProfile(profile: NuvioProfile) {
         if (biometricAuthenticating) return
-        val isLockedPrimary = profile.profileIndex == 1 &&
-            profile.pinEnabled &&
+        val isLocked = profile.pinEnabled &&
             profile.userId.isNotBlank() &&
             profile.profileIndex != ProfileRepository.state.value.activeProfile?.profileIndex
-        if (!isLockedPrimary) {
+        if (!isLocked) {
             routeProfileNormally(profile)
             return
         }

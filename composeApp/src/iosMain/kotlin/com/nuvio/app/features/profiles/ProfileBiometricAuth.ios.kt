@@ -96,10 +96,10 @@ actual object ProfileBiometricAuth {
     }
 
     actual suspend fun isConfigured(profileIndex: Int, userId: String): Boolean {
-        if (profileIndex != 1 || userId.isBlank()) return false
+        if (userId.isBlank()) return false
 
         val status = withContext(Dispatchers.IO) {
-            withKeychainQuery(userId) { query ->
+            withKeychainQuery(account(profileIndex, userId)) { query ->
                 CFDictionarySetValue(query, kSecUseAuthenticationUI, kSecUseAuthenticationUIFail)
                 CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
                 SecItemCopyMatching(query, null)
@@ -113,7 +113,7 @@ actual object ProfileBiometricAuth {
         profileIndex: Int,
         userId: String,
     ): ProfileBiometricResult {
-        if (profileIndex != 1 || userId.isBlank()) {
+        if (userId.isBlank()) {
             return ProfileBiometricResult.Unavailable
         }
         if (!isAvailable()) {
@@ -123,7 +123,7 @@ actual object ProfileBiometricAuth {
         // A failed deletion must abort setup: otherwise a stale credential could survive
         // while the UI reports that a newly configured credential was created.
         val deleted = withContext(Dispatchers.IO) {
-            deleteCredential(userId)
+            deleteCredential(profileIndex, userId)
         }
         if (!deleted) return ProfileBiometricResult.Failed
 
@@ -135,7 +135,7 @@ actual object ProfileBiometricAuth {
 
             val addStatus = try {
                 withContext(Dispatchers.IO) {
-                    withKeychainQuery(userId) { query ->
+                    withKeychainQuery(account(profileIndex, userId)) { query ->
                         CFDictionarySetValue(query, kSecAttrAccessControl, accessControl)
                         val bridgedValueData = CFBridgingRetain(valueData)
                         try {
@@ -156,7 +156,7 @@ actual object ProfileBiometricAuth {
             if (addStatus != errSecSuccess) {
                 withContext(NonCancellable) {
                     withContext(Dispatchers.IO) {
-                        deleteCredential(userId)
+                        deleteCredential(profileIndex, userId)
                     }
                 }
                 return ProfileBiometricResult.Failed
@@ -166,7 +166,7 @@ actual object ProfileBiometricAuth {
             if (result != ProfileBiometricResult.Success) {
                 withContext(NonCancellable) {
                     withContext(Dispatchers.IO) {
-                        deleteCredential(userId)
+                        deleteCredential(profileIndex, userId)
                     }
                 }
             }
@@ -176,14 +176,14 @@ actual object ProfileBiometricAuth {
             // must not leave an unconfirmed Keychain item configured.
             withContext(NonCancellable) {
                 withContext(Dispatchers.IO) {
-                    deleteCredential(userId)
+                    deleteCredential(profileIndex, userId)
                 }
             }
             throw error
         } catch (_: Exception) {
             withContext(NonCancellable) {
                 withContext(Dispatchers.IO) {
-                    deleteCredential(userId)
+                    deleteCredential(profileIndex, userId)
                 }
             }
             return ProfileBiometricResult.Failed
@@ -197,20 +197,18 @@ actual object ProfileBiometricAuth {
         authenticateInternal(profileIndex, userId, setup = false)
 
     actual fun disable(profileIndex: Int, userId: String): Boolean {
-        if (profileIndex != 1) return true
-
         // The legacy Keychain item is not account-scoped; remove it even if the
         // current account ID is unavailable, without guessing an account credential.
         val legacyCredentialRemoved = deleteLegacyCredential()
         if (userId.isBlank()) return false
 
-        val accountCredentialRemoved = deleteCredential(userId)
+        val accountCredentialRemoved = deleteCredential(profileIndex, userId)
         return accountCredentialRemoved && legacyCredentialRemoved
     }
 
-    private fun deleteCredential(userId: String): Boolean {
+    private fun deleteCredential(profileIndex: Int, userId: String): Boolean {
         if (userId.isBlank()) return false
-        val status = withKeychainQuery(userId) { query ->
+        val status = withKeychainQuery(account(profileIndex, userId)) { query ->
             SecItemDelete(query)
         }
         return status == errSecSuccess || status == errSecItemNotFound
@@ -221,7 +219,7 @@ actual object ProfileBiometricAuth {
         userId: String,
         setup: Boolean,
     ): ProfileBiometricResult {
-        if (profileIndex != 1 || userId.isBlank()) {
+        if (userId.isBlank()) {
             return ProfileBiometricResult.Unavailable
         }
         if (!isConfigured(profileIndex, userId)) {
@@ -247,7 +245,7 @@ actual object ProfileBiometricAuth {
         // user responds. Invalidate the context if the caller is cancelled.
         val status = try {
             withContext(Dispatchers.IO) {
-                withKeychainQuery(userId) { query ->
+                withKeychainQuery(account(profileIndex, userId)) { query ->
                     CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
                     CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
                     setAuthenticationContext(query, context)
@@ -303,9 +301,8 @@ actual object ProfileBiometricAuth {
 
     private fun deleteLegacyCredential(): Boolean {
         val status = withKeychainQuery(
-            userId = null,
-            service = LEGACY_SERVICE,
             account = LEGACY_ACCOUNT,
+            service = LEGACY_SERVICE,
         ) { query ->
             SecItemDelete(query)
         }
@@ -313,9 +310,8 @@ actual object ProfileBiometricAuth {
     }
 
     private fun <T> withKeychainQuery(
-        userId: String?,
+        account: String,
         service: String = SERVICE,
-        account: String? = userId?.let(::account),
         block: (CFMutableDictionaryRef) -> T,
     ): T {
         val query = CFDictionaryCreateMutable(
@@ -328,7 +324,7 @@ actual object ProfileBiometricAuth {
         try {
             CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
             addString(query, kSecAttrService, service)
-            if (account != null) addString(query, kSecAttrAccount, account)
+            addString(query, kSecAttrAccount, account)
             return block(query)
         } finally {
             CFRelease(query)
@@ -351,8 +347,10 @@ actual object ProfileBiometricAuth {
         }
     }
 
-    private fun account(userId: String): String =
-        "primary-" + ProfilePinCrypto.sha256Hex(
-            "primary-profile-biometric:$userId",
-        )
+    private fun account(profileIndex: Int, userId: String): String =
+        if (profileIndex == 1) {
+            "primary-" + ProfilePinCrypto.sha256Hex("primary-profile-biometric:$userId")
+        } else {
+            "profile-$profileIndex-" + ProfilePinCrypto.sha256Hex("profile-biometric:$profileIndex:$userId")
+        }
 }
