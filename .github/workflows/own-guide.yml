@@ -13,9 +13,14 @@ concurrency:
 
 jobs:
   ios:
-    name: Build unsigned full Release IPA
+    name: ${{ matrix.part == 'ipa' && 'Build unsigned full Release IPA' || 'Test both players' }}
     runs-on: xcode-27
-    timeout-minutes: 350
+    timeout-minutes: ${{ matrix.part == 'ipa' && 350 || 180 }}
+    # The tests and the IPA use one Mac each, at the same time. Neither stops the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ipa, tests]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
@@ -54,8 +59,10 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: own-iphone-kotlin-
+          key: own-iphone-kotlin-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            own-iphone-kotlin-${{ matrix.part }}-
+            own-iphone-kotlin-
 
       - name: Verify Apple toolchain
         run: |
@@ -98,6 +105,7 @@ jobs:
         run: ./scripts/prepare-ios-dependencies.sh
 
       - name: Pick a simulator
+        if: matrix.part == 'tests'
         run: |
           id="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
@@ -108,6 +116,7 @@ jobs:
 
       - name: Check that both players link and play
         id: probe
+        if: matrix.part == 'tests'
         continue-on-error: true
         timeout-minutes: 30
         run: |
@@ -121,6 +130,7 @@ jobs:
 
       - name: Build the app and its player tests for the simulator
         id: build_tests
+        if: matrix.part == 'tests'
         run: |
           set -o pipefail
           ready=true
@@ -130,12 +140,13 @@ jobs:
             -destination "id=${SIMULATOR}" -derivedDataPath "${RUNNER_TEMP}/tests" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= 2>&1 | tee "${RUNNER_TEMP}/build-tests.log" | tail -400 || ready=false
           app="${RUNNER_TEMP}/tests/Build/Products/Debug-iphonesimulator/Nuvio Enhanced.app"
-          # A broken app stops here; broken tests still let the IPA build and fail the run at the end.
+          # A broken app stops here; broken tests still let the other checks run and fail this part at the end.
           [[ -x "${app}/Nuvio Enhanced" ]] || { echo "error: the app was not built" >&2; exit 1; }
           echo "ready=${ready}" >> "${GITHUB_OUTPUT}"
 
       - name: Check which FFmpeg each player uses
         id: frameworks
+        if: matrix.part == 'tests'
         continue-on-error: true
         run: |
           set -o pipefail
@@ -154,7 +165,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}
+          key: own-iphone-kotlin-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run the player tests
         id: player_tests
@@ -169,7 +180,7 @@ jobs:
             -resultBundlePath "${RUNNER_TEMP}/tests.xcresult" 2>&1 | tee "${RUNNER_TEMP}/run-tests.log" | tail -200
 
       - name: Upload test logs
-        if: always()
+        if: always() && matrix.part == 'tests'
         uses: actions/upload-artifact@v7
         with:
           name: iphone-test-logs-${{ github.sha }}
@@ -180,6 +191,7 @@ jobs:
 
       - name: Build unsigned full Release IPA
         id: ipa
+        if: matrix.part == 'ipa'
         run: |
           (
             while sleep 60; do
@@ -199,9 +211,10 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}-release
+          key: own-iphone-kotlin-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Summarize IPA
+        if: matrix.part == 'ipa'
         run: |
           configuration_slug="$(printf '%s' "${IOS_CONFIGURATION}" | tr '[:upper:]' '[:lower:]')"
           ipa_path="$(find build/ios-ipa -maxdepth 1 -type f -name "*-${configuration_slug}.ipa" -print -quit)"
@@ -231,5 +244,5 @@ jobs:
           retention-days: 7
 
       - name: Report the player tests
-        if: steps.player_tests.outcome != 'success' || steps.frameworks.outcome != 'success' || steps.probe.outcome != 'success'
+        if: matrix.part == 'tests' && (steps.player_tests.outcome != 'success' || steps.frameworks.outcome != 'success' || steps.probe.outcome != 'success')
         run: exit 1
