@@ -40,13 +40,22 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Cache Kotlin Native
-        uses: actions/cache@v5
+      - name: Restore Kotlin Native
+        id: konan
+        uses: actions/cache/restore@v5
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
             konan-${{ runner.os }}-${{ runner.arch }}-
+
+      # The Kotlin framework takes most of the time; reuse it whenever its sources are unchanged.
+      - name: Restore built Kotlin code
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: own-iphone-kotlin-
 
       - name: Verify Apple toolchain
         run: |
@@ -97,12 +106,26 @@ jobs:
           echo "SIMULATOR=${id}" >> "${GITHUB_ENV}"
           xcrun simctl boot "${id}" || true
 
+      - name: Check that both players link and play
+        id: probe
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          cd iosApp/PlayerProbe
+          xcodebuild -list | tee "${RUNNER_TEMP}/schemes.log"
+          scheme=PlayerProbe
+          if grep -q 'PlayerProbe-Package' "${RUNNER_TEMP}/schemes.log"; then scheme=PlayerProbe-Package; fi
+          xcodebuild test -scheme "${scheme}" -destination "id=${SIMULATOR}" \
+            -derivedDataPath "${RUNNER_TEMP}/probe" 2>&1 | tee "${RUNNER_TEMP}/probe.log" | tail -200
+
       - name: Build the app and its player tests for the simulator
         id: build_tests
         run: |
           set -o pipefail
           ready=true
           env NUVIO_IOS_DISTRIBUTION=full xcodebuild build-for-testing \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
             -project iosApp/iosApp.xcodeproj -scheme SubtitleTests -configuration Debug \
             -destination "id=${SIMULATOR}" -derivedDataPath "${RUNNER_TEMP}/tests" \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee "${RUNNER_TEMP}/build-tests.log" | tail -400 || ready=false
@@ -110,7 +133,28 @@ jobs:
           # A broken app stops here; broken tests still let the IPA build and fail the run at the end.
           [[ -x "${app}/Nuvio Enhanced" ]] || { echo "error: the app was not built" >&2; exit 1; }
           echo "ready=${ready}" >> "${GITHUB_OUTPUT}"
-          ./scripts/check-player-frameworks.sh "${app}" 2>&1 | tee "${RUNNER_TEMP}/frameworks.log"
+
+      - name: Check which FFmpeg each player uses
+        id: frameworks
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./scripts/check-player-frameworks.sh \
+            "${RUNNER_TEMP}/tests/Build/Products/Debug-iphonesimulator/Nuvio Enhanced.app" 2>&1 | tee "${RUNNER_TEMP}/frameworks.log"
+
+      - name: Save Kotlin Native
+        if: always() && steps.build_tests.outcome != 'skipped' && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+
+      - name: Save built Kotlin code
+        if: always() && steps.build_tests.outcome != 'skipped'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run the player tests
         id: player_tests
@@ -135,6 +179,7 @@ jobs:
           retention-days: 7
 
       - name: Build unsigned full Release IPA
+        id: ipa
         run: |
           (
             while sleep 60; do
@@ -148,6 +193,13 @@ jobs:
           monitor_pid=$!
           trap 'kill "${monitor_pid}" 2>/dev/null || true' EXIT
           ./scripts/build-ios-ipa.sh
+
+      - name: Save built Kotlin code for the IPA
+        if: always() && steps.ipa.outcome != 'skipped'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: own-iphone-kotlin-${{ github.run_id }}-${{ github.run_attempt }}-release
 
       - name: Summarize IPA
         run: |
@@ -170,6 +222,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload test IPA
+        if: always() && steps.ipa.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
           name: nuvio-both-players-ipa-${{ github.sha }}
@@ -178,5 +231,5 @@ jobs:
           retention-days: 7
 
       - name: Report the player tests
-        if: steps.player_tests.outcome != 'success'
+        if: steps.player_tests.outcome != 'success' || steps.frameworks.outcome != 'success' || steps.probe.outcome != 'success'
         run: exit 1

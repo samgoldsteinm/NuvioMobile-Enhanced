@@ -920,12 +920,11 @@ final class AetherPiPSubtitleRenderer: @unchecked Sendable {
                 case 4, 5, 6: rawY = anchorY - boxSize.height * 0.5
                 default: rawY = anchorY
                 }
-                return CGRect(
-                    x: max(0, min(max(0, w - boxSize.width), rawX)),
-                    y: max(0, min(max(0, h - boxSize.height), rawY)),
-                    width: boxSize.width,
-                    height: boxSize.height
-                )
+                let maxX: CGFloat = max(0, w - boxSize.width)
+                let maxY: CGFloat = max(0, h - boxSize.height)
+                let clampedX: CGFloat = max(0, min(maxX, rawX))
+                let clampedY: CGFloat = max(0, min(maxY, rawY))
+                return CGRect(x: clampedX, y: clampedY, width: boxSize.width, height: boxSize.height)
             }
         }
 

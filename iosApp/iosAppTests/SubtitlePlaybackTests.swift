@@ -67,7 +67,8 @@ final class SubtitlePlaybackTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         attachScreenshot(window, name: "ios-rounded")
         settings.setSubtitleStyle(style: makeStyle(font: fontId, radius: 16, outline: false))
-        try await until { Double(bridge.getProperty(name: "sub-outline-size")) == 0 }
+        // With a background mpv keeps at least 1, which is what draws the box.
+        try await until { Double(bridge.getProperty(name: "sub-outline-size")) == 1 }
         try await Task.sleep(nanoseconds: 800_000_000)
         attachScreenshot(window, name: "ios-custom-font")
         settings.setSubtitleStyle(style: makeStyle(font: "mono", radius: 0))

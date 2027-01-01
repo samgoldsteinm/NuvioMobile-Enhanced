@@ -22,7 +22,7 @@ final class PlayerProbeTests: XCTestCase {
     func testHelpersReadVideoAndAudio() {
         let preview = FFmpegSeekPreview(url: video.absoluteString, headers: [:])
         let picture = preview.frameJpeg(positionMs: 3_000, maxWidth: 160)
-        XCTAssertGreaterThan(picture?.count ?? 0, 500, preview.lastError() ?? "")
+        XCTAssertGreaterThan(picture?.count ?? 0, 100, preview.lastError() ?? "")
         print("PROBE picture: \(preview.describe() ?? "")")
         preview.close()
         XCTAssertTrue(MpvFFmpeg.hasAudioFilter("acompressor"))

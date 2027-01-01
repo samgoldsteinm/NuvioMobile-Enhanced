@@ -2132,6 +2132,10 @@ final class AetherPlayerViewController: UIViewController {
         let audioLang = selectedAudio?.language ?? ""
         let videoBitrateKbps = engine.sourceVideoBitrate > 0 ? Int(engine.sourceVideoBitrate / 1000) : 0
         let audioBitrateKbps = (selectedAudio?.bitrate ?? 0) > 0 ? Int(selectedAudio!.bitrate / 1000) : 0
+        let videoWidth = Int(max(0, engine.sourceVideoWidth))
+        let videoHeight = Int(max(0, engine.sourceVideoHeight))
+        let fps = engine.sourceVideoFrameRate ?? 0.0
+        let hwdecCurrent = engine.videoRoute == .software ? "software" : "videotoolbox"
 
         let payload: [String: Any] = [
             "engine": "aether",
@@ -2145,10 +2149,10 @@ final class AetherPlayerViewController: UIViewController {
             "primaries": primaries,
             "colorLevels": colorLevels,
             "pixelFormat": pixelFormat,
-            "videoWidth": Int(max(0, engine.sourceVideoWidth)),
-            "videoHeight": Int(max(0, engine.sourceVideoHeight)),
-            "fps": engine.sourceVideoFrameRate ?? 0.0,
-            "hwdecCurrent": engine.videoRoute == .software ? "software" : "videotoolbox",
+            "videoWidth": videoWidth,
+            "videoHeight": videoHeight,
+            "fps": fps,
+            "hwdecCurrent": hwdecCurrent,
             "audioCodec": audioCodec,
             "audioDecoder": audioDecoder,
             "audioChannels": audioChannels,

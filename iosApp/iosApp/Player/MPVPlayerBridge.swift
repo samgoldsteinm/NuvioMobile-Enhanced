@@ -325,7 +325,7 @@ struct PluginSubtitle {
 
 // MARK: - Track Info
 
-struct TrackInfo: Equatable {
+struct MPVTrackInfo: Equatable {
     let index: Int
     let id: Int
     let type: String
@@ -552,11 +552,11 @@ final class MPVPlayerViewController: UIViewController {
     private let logCoalesceLock = NSLock()
     private var throttledLogEntries: [String: ThrottledLogEntry] = [:]
 
-    var audioTracks: [TrackInfo] = []
+    var audioTracks: [MPVTrackInfo] = []
     static let baseDemuxerLavfOptions = "protocol_whitelist=[file,crypto,data,http,https,tcp,tls]"
     var demuxerLavfOptions = MPVPlayerViewController.baseDemuxerLavfOptions
     private(set) var tracksGeneration: Int64 = 0
-    var subtitleTracks: [TrackInfo] = []
+    var subtitleTracks: [MPVTrackInfo] = []
     var isPlayerLoading: Bool = true
     var isPlayerPlaying: Bool = false
     var isPlayerEnded: Bool = false
@@ -2551,10 +2551,10 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
-    private func readTracks() -> (audio: [TrackInfo], subtitles: [TrackInfo])? {
+    private func readTracks() -> (audio: [MPVTrackInfo], subtitles: [MPVTrackInfo])? {
         guard mpv != nil else { return nil }
-        var audio = [TrackInfo]()
-        var subs = [TrackInfo]()
+        var audio = [MPVTrackInfo]()
+        var subs = [MPVTrackInfo]()
         let count = getInt("track-list/count")
         var audioIdx = 0
         var subIdx = 0
@@ -2581,10 +2581,10 @@ final class MPVPlayerViewController: UIViewController {
             )
 
             if type == "audio" {
-                audio.append(TrackInfo(index: audioIdx, id: id, type: type, title: displayTitle, lang: lang, codec: codec, selected: selected))
+                audio.append(MPVTrackInfo(index: audioIdx, id: id, type: type, title: displayTitle, lang: lang, codec: codec, selected: selected))
                 audioIdx += 1
             } else if type == "sub" {
-                subs.append(TrackInfo(index: subIdx, id: id, type: type, title: displayTitle, lang: lang, codec: codec, selected: selected))
+                subs.append(MPVTrackInfo(index: subIdx, id: id, type: type, title: displayTitle, lang: lang, codec: codec, selected: selected))
                 subIdx += 1
             }
         }
