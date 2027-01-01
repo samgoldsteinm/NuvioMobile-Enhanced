@@ -149,6 +149,7 @@ import com.nuvio.app.features.library.toLibraryItem
 import com.nuvio.app.features.library.toggleLibraryWithFeedback
 import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.livetv.LiveTvChannel
+import com.nuvio.app.features.livetv.asAddonEvent
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.LiveTvSportsAddonEvent
 import com.nuvio.app.features.livetv.LiveTvSportsStreamPlayback
@@ -1625,11 +1626,36 @@ internal fun MainAppContent(
             selectedContinueWatchingForActions = item
         }
 
+        val onLiveTvSportsStreamsClick: (LiveTvSportsAddonEvent) -> Unit = { event ->
+            launchPlaybackWithDownloadPreference(
+                type = event.type,
+                videoId = event.id,
+                parentMetaId = event.id,
+                parentMetaType = "live",
+                title = event.name,
+                logo = null,
+                poster = event.poster,
+                background = event.poster,
+                seasonNumber = null,
+                episodeNumber = null,
+                episodeTitle = null,
+                episodeThumbnail = null,
+                pauseDescription = null,
+                resumePositionMs = null,
+                resumeProgressFraction = null,
+                manualSelection = true,
+                startFromBeginning = true,
+            )
+        }
         val onLiveTvChannelClick: (LiveTvChannel) -> Unit = { channel ->
             coroutineScope.launch {
                 val playableChannel = runCatching {
-                    LiveTvRepository.prepareForPlayback(channel)
-                }.getOrDefault(channel)
+                    LiveTvRepository.prepareToOpen(channel)
+                }.getOrDefault(channel.takeIf { it.addon == null })
+                if (playableChannel == null) {
+                    channel.asAddonEvent()?.let(onLiveTvSportsStreamsClick)
+                    return@launch
+                }
                 val launchId = PlayerLaunchStore.put(
                     PlayerLaunch(
                         profileId = activePlaybackProfileId,
@@ -1652,27 +1678,6 @@ internal fun MainAppContent(
             }
         }
 
-        val onLiveTvSportsStreamsClick: (LiveTvSportsAddonEvent) -> Unit = { event ->
-            launchPlaybackWithDownloadPreference(
-                type = event.type,
-                videoId = event.id,
-                parentMetaId = event.id,
-                parentMetaType = "live",
-                title = event.name,
-                logo = null,
-                poster = event.poster,
-                background = event.poster,
-                seasonNumber = null,
-                episodeNumber = null,
-                episodeTitle = null,
-                episodeThumbnail = null,
-                pauseDescription = null,
-                resumePositionMs = null,
-                resumeProgressFraction = null,
-                manualSelection = true,
-                startFromBeginning = true,
-            )
-        }
         val onLiveTvSportsStreamPlay: (LiveTvSportsStreamPlayback) -> Unit = play@{ playback ->
             val event = playback.event
             val stream = playback.stream

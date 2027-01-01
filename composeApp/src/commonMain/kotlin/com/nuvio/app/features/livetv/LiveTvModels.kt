@@ -18,6 +18,8 @@ data class LiveTvChannel(
     val catchup: LiveTvCatchup? = null,
     /** Three letter codes, empty when the playlist gives no hint. */
     val languages: List<String> = emptyList(),
+    /** Set when the channel comes from an add-on. */
+    val addon: LiveTvAddonVideo? = null,
 )
 
 data class LiveTvEpgProgram(
@@ -95,10 +97,16 @@ data class LiveTvUiState(
     val epgPrograms: Map<String, List<LiveTvEpgProgram>> = emptyMap(),
     val isEpgLoading: Boolean = false,
     val epgErrorMessage: String? = null,
+    /** True when an add-on that is turned on has TV channels. */
+    val hasAddonChannels: Boolean = false,
 ) {
-    val hasPlaylist: Boolean
+    /** Playlists and portals set up in the app, without add-ons. */
+    val hasOwnSource: Boolean
         get() = playlists.isNotEmpty() || playlistUrl.isNotBlank() ||
             stalkerSettings.isConfigured || xtreamSettings.isConfigured
+
+    val hasPlaylist: Boolean
+        get() = hasOwnSource || hasAddonChannels
 
     val showInNavigation: Boolean
         get() = isNavigationEnabled
