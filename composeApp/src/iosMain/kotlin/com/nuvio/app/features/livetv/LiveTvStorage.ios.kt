@@ -19,6 +19,8 @@ actual object LiveTvStorage {
     private const val epgAutoDetectEnabledKey = "epg_auto_detect_enabled"
     private const val sportsHubBlobKey = "sports_hub_blob"
     private const val toggledChannelGroupsBlobKey = "toggled_channel_groups_blob"
+    private const val hiddenChannelGroupsBlobKey = "hidden_channel_groups_blob"
+    private const val workedSourcesBlobKey = "worked_sources_blob"
     private const val nativeNavigationVisibleKey = "NuvioLiveTvNavigationVisible"
     private const val nativeSportsHubOnlyKey = "NuvioLiveTvNavigationSportsHubOnly"
     private const val nativeNavigationDidChangeNotification = "NuvioLiveTvNavigationVisibilityDidChange"
@@ -84,6 +86,20 @@ actual object LiveTvStorage {
 
     actual fun saveChannelLanguage(language: String) {
         NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(channelLanguageKey))
+    }
+
+    actual fun loadHiddenChannelGroupsBlob(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(hiddenChannelGroupsBlobKey))
+
+    actual fun saveHiddenChannelGroupsBlob(blob: String) {
+        NSUserDefaults.standardUserDefaults.setObject(blob, forKey = ProfileScopedKey.of(hiddenChannelGroupsBlobKey))
+    }
+
+    actual fun loadWorkedSourcesBlob(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(workedSourcesBlobKey))
+
+    actual fun saveWorkedSourcesBlob(blob: String) {
+        NSUserDefaults.standardUserDefaults.setObject(blob, forKey = ProfileScopedKey.of(workedSourcesBlobKey))
     }
 
     actual fun loadNavigationEnabled(): Boolean? {

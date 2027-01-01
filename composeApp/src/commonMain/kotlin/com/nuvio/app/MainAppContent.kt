@@ -150,6 +150,7 @@ import com.nuvio.app.features.library.toggleLibraryWithFeedback
 import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.livetv.LiveTvChannel
 import com.nuvio.app.features.livetv.asAddonEvent
+import com.nuvio.app.features.livetv.sources
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.LiveTvSportsAddonEvent
 import com.nuvio.app.features.livetv.LiveTvSportsStreamPlayback
@@ -1651,9 +1652,14 @@ internal fun MainAppContent(
             coroutineScope.launch {
                 val playableChannel = runCatching {
                     LiveTvRepository.prepareToOpen(channel)
-                }.getOrDefault(channel.takeIf { it.addon == null })
+                }.getOrNull()
                 if (playableChannel == null) {
-                    channel.asAddonEvent()?.let(onLiveTvSportsStreamsClick)
+                    val addonSource = channel.sources.firstNotNullOfOrNull { it.asAddonEvent() }
+                    if (addonSource != null) {
+                        onLiveTvSportsStreamsClick(addonSource)
+                    } else {
+                        NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
+                    }
                     return@launch
                 }
                 val launchId = PlayerLaunchStore.put(

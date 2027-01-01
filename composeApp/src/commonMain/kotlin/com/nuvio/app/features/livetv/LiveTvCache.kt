@@ -198,9 +198,9 @@ internal object LiveTvCacheStore {
 /**
  * Bumped when the channel list is read differently, so lists saved by an older version are
  * loaded again (3: VLC's user agent by default, Xtream panel links in the account's format,
- * 6: languages).
+ * 6: languages, 7: event names say no language).
  */
-private const val ChannelsCacheFormat = 6
+private const val ChannelsCacheFormat = 7
 
 internal fun liveTvChannelSourceSignature(state: LiveTvUiState): String = buildString {
     append("v").append(ChannelsCacheFormat).append(';')

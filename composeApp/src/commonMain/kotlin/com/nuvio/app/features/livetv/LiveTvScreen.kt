@@ -106,6 +106,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.live_tv_button_continue
 import nuvio.composeapp.generated.resources.live_tv_categories
+import nuvio.composeapp.generated.resources.live_tv_categories_hidden_group
 import nuvio.composeapp.generated.resources.live_tv_category_channel_count
 import nuvio.composeapp.generated.resources.live_tv_empty_message
 import nuvio.composeapp.generated.resources.live_tv_empty_title
@@ -203,18 +204,27 @@ fun LiveTvScreen(
     val allChannelsLabel = stringResource(Res.string.live_tv_group_all_channels)
     val favoritesLabel = stringResource(Res.string.live_tv_filter_favorites)
     val uncategorizedLabel = stringResource(Res.string.live_tv_group_uncategorized)
+    val hiddenGroupLabel = stringResource(Res.string.live_tv_categories_hidden_group)
     val chooseCategoryLabel = stringResource(Res.string.live_tv_filter_choose_category)
 
     val unknownLanguageLabel = stringResource(Res.string.live_tv_language_unknown)
+    val allCategories = remember(uiState.channels, uncategorizedLabel) {
+        liveTvCategories(uiState.channels, uncategorizedLabel)
+    }
     val languageOptions = remember(uiState.channels, unknownLanguageLabel) {
         liveTvLanguageOptions(uiState.channels, unknownLanguageLabel)
     }
-    val channels = remember(uiState.channels, uiState.channelLanguage) {
-        uiState.channels.inLiveTvLanguage(uiState.channelLanguage)
+    val merged = remember(uiState.channels, uiState.channelLanguage) {
+        uiState.channels.inLiveTvLanguage(uiState.channelLanguage).mergedLiveTvChannels()
     }
+    val channels = merged.channels
+    val favoriteChannelIds = remember(merged, uiState.favoriteChannelIds) { merged.favorites(uiState.favoriteChannelIds) }
+    val recentChannelIds = remember(merged, uiState.recentChannelIds) { merged.recents(uiState.recentChannelIds) }
+    val epgPrograms = remember(merged, uiState.epgPrograms) { merged.programs(uiState.epgPrograms) }
 
     val categoryOptions = remember(
         channels,
+        uiState.hiddenChannelGroups,
         allChannelsLabel,
         favoritesLabel,
         uncategorizedLabel,
@@ -224,13 +234,13 @@ fun LiveTvScreen(
             allChannelsLabel = allChannelsLabel,
             favoritesLabel = favoritesLabel,
             uncategorizedLabel = uncategorizedLabel,
-        )
+        ).filterNot { it.categoryName != null && isLiveTvCategoryHidden(it.categoryName, uiState.hiddenChannelGroups, uncategorizedLabel) }
     }
 
     val visibleChannels = remember(
         channels,
-        uiState.favoriteChannelIds,
-        uiState.recentChannelIds,
+        favoriteChannelIds,
+        recentChannelIds,
         filterMode,
         selectedCategoryName,
         searchQuery,
@@ -238,8 +248,8 @@ fun LiveTvScreen(
     ) {
         filterLiveTvChannels(
             channels = channels,
-            favoriteChannelIds = uiState.favoriteChannelIds,
-            recentChannelIds = uiState.recentChannelIds,
+            favoriteChannelIds = favoriteChannelIds,
+            recentChannelIds = recentChannelIds,
             filterMode = filterMode,
             selectedCategoryName = selectedCategoryName,
             searchQuery = searchQuery,
@@ -247,22 +257,23 @@ fun LiveTvScreen(
         )
     }
 
-    val lastWatchedChannel = remember(uiState.channels, uiState.lastWatchedChannelId) {
+    val lastWatchedChannel = remember(merged, uiState.channels, uiState.lastWatchedChannelId) {
         uiState.lastWatchedChannelId?.let { channelId ->
-            uiState.channels.firstOrNull { it.id == channelId }
+            val shownId = merged.shownId(channelId)
+            channels.firstOrNull { it.id == shownId } ?: uiState.channels.firstOrNull { it.id == channelId }
         }
     }
 
-    val hasRecents = remember(channels, uiState.recentChannelIds) {
-        val ids = uiState.recentChannelIds.toSet()
+    val hasRecents = remember(channels, recentChannelIds) {
+        val ids = recentChannelIds.toSet()
         ids.isNotEmpty() && channels.any { it.id in ids }
     }
-    val hasFavorites = remember(channels, uiState.favoriteChannelIds) {
-        uiState.favoriteChannelIds.isNotEmpty() &&
-            channels.any { it.id in uiState.favoriteChannelIds }
+    val hasFavorites = remember(channels, favoriteChannelIds) {
+        favoriteChannelIds.isNotEmpty() &&
+            channels.any { it.id in favoriteChannelIds }
     }
     val categoryChips = remember(categoryOptions, channels, uncategorizedLabel) {
-        val hasUncategorized = channels.any { it.group.isNullOrBlank() }
+        val hasUncategorized = channels.withEverySource().any { it.group.isNullOrBlank() }
         categoryOptions
             .filter { it.mode == LiveTvChannelFilterMode.Category }
             .filter { hasUncategorized || it.categoryName != uncategorizedLabel }
@@ -280,47 +291,50 @@ fun LiveTvScreen(
 
     val channelChipCounts = remember(
         channels,
-        uiState.favoriteChannelIds,
-        uiState.recentChannelIds,
+        favoriteChannelIds,
+        recentChannelIds,
         searchQuery,
         uncategorizedLabel,
     ) {
         val searched = filterLiveTvChannels(
             channels = channels,
-            favoriteChannelIds = uiState.favoriteChannelIds,
-            recentChannelIds = uiState.recentChannelIds,
+            favoriteChannelIds = favoriteChannelIds,
+            recentChannelIds = recentChannelIds,
             filterMode = LiveTvChannelFilterMode.All,
             selectedCategoryName = null,
             searchQuery = searchQuery,
             uncategorizedGroupName = uncategorizedLabel,
         )
-        val recentIds = uiState.recentChannelIds.toSet()
+        val recentIds = recentChannelIds.toSet()
         LiveTvChannelChipCounts(
             all = searched.size,
             recents = searched.count { it.id in recentIds },
-            favorites = searched.count { it.id in uiState.favoriteChannelIds },
+            favorites = searched.count { it.id in favoriteChannelIds },
             categories = searched
-                .groupingBy { categoryNameForChannel(it, uncategorizedLabel).lowercase() }
+                .flatMap { channel -> channel.sources.map { categoryNameForChannel(it, uncategorizedLabel).lowercase() }.distinct() }
+                .groupingBy { it }
                 .eachCount(),
         )
     }
 
     val showsAllChannels = section == LiveTvSection.Channels &&
         filterMode == LiveTvChannelFilterMode.All && searchQuery.isBlank()
-    val recentChannels = remember(showsAllChannels, channels, uiState.recentChannelIds) {
-        if (!showsAllChannels || uiState.recentChannelIds.isEmpty()) {
+    val recentChannels = remember(showsAllChannels, channels, recentChannelIds) {
+        if (!showsAllChannels || recentChannelIds.isEmpty()) {
             emptyList()
         } else {
-            val wanted = uiState.recentChannelIds.toSet()
+            val wanted = recentChannelIds.toSet()
             val byId = channels.filter { it.id in wanted }.associateBy { it.id }
-            uiState.recentChannelIds.mapNotNull(byId::get).take(LIVE_TV_RECENT_ROW_LIMIT)
+            recentChannelIds.mapNotNull(byId::get).take(LIVE_TV_RECENT_ROW_LIMIT)
         }
     }
-    val channelGroups = remember(showsAllChannels, visibleChannels, uiState.favoriteChannelIds, uncategorizedLabel, favoritesLabel) {
+    val channelGroups = remember(
+        showsAllChannels, visibleChannels, favoriteChannelIds, uiState.hiddenChannelGroups, uncategorizedLabel, favoritesLabel, hiddenGroupLabel,
+    ) {
         if (!showsAllChannels) {
             emptyList()
         } else {
-            groupLiveTvChannels(visibleChannels, uncategorizedLabel, uiState.favoriteChannelIds, favoritesLabel)
+            groupLiveTvChannels(visibleChannels, uncategorizedLabel, favoriteChannelIds, favoritesLabel, uiState.hiddenChannelGroups, hiddenGroupLabel)
                 .takeIf { it.size > 1 }
                 .orEmpty()
         }
@@ -348,8 +362,8 @@ fun LiveTvScreen(
     }
 
     // Guide ------------------------------------------------------------------------------------
-    val guideChannels = remember(visibleChannels, uiState.epgPrograms, guideWindowStart, uiState.favoriteChannelIds) {
-        liveTvGuideChannels(visibleChannels, uiState.epgPrograms, guideWindowStart, uiState.favoriteChannelIds)
+    val guideChannels = remember(visibleChannels, epgPrograms, guideWindowStart, favoriteChannelIds) {
+        liveTvGuideChannels(visibleChannels, epgPrograms, guideWindowStart, favoriteChannelIds)
     }
     LaunchedEffect(section, guideWindowStart, guideChannels.isNotEmpty()) {
         if (section != LiveTvSection.Guide || guideChannels.isEmpty()) return@LaunchedEffect
@@ -635,6 +649,9 @@ fun LiveTvScreen(
                             languages = languageOptions,
                             selectedLanguage = uiState.channelLanguage,
                             onLanguageSelected = LiveTvRepository::setChannelLanguage,
+                            allCategories = allCategories,
+                            hiddenCategories = uiState.hiddenChannelGroups,
+                            onHiddenCategoriesChange = LiveTvRepository::setHiddenChannelGroups,
                             onAllSelected = {
                                 filterMode = LiveTvChannelFilterMode.All
                                 selectedCategoryName = null
@@ -697,7 +714,7 @@ fun LiveTvScreen(
                 when {
                     guideChannels.isNotEmpty() -> liveTvGuideRows(
                         channels = guideChannels,
-                        epgPrograms = uiState.epgPrograms,
+                        epgPrograms = epgPrograms,
                         scrollState = guideScrollState,
                         windowStart = guideWindowStart,
                         nowMillis = epgNowMillis,
@@ -807,21 +824,21 @@ fun LiveTvScreen(
                                 channels = channels,
                                 columns = gridColumns,
                                 groupKey = groupKey,
-                                favoriteChannelIds = uiState.favoriteChannelIds,
-                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel.id) },
+                                favoriteChannelIds = favoriteChannelIds,
+                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel) },
                                 onPlayClick = playChannel,
-                                epgPrograms = uiState.epgPrograms,
+                                epgPrograms = epgPrograms,
                                 nowMillis = epgNowMillis,
                             )
                         } else {
                             liveTvChannelList(
                                 channels = channels,
                                 groupKey = groupKey,
-                                favoriteChannelIds = uiState.favoriteChannelIds,
+                                favoriteChannelIds = favoriteChannelIds,
                                 uncategorizedGroupName = uncategorizedLabel,
-                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel.id) },
+                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel) },
                                 onPlayClick = playChannel,
-                                epgPrograms = uiState.epgPrograms,
+                                epgPrograms = epgPrograms,
                                 nowMillis = epgNowMillis,
                                 onGuideClick = { channel -> guideChannelId = channel.id },
                             )
@@ -843,10 +860,10 @@ fun LiveTvScreen(
                         item(key = "recent-channels", contentType = "recent-channels") {
                             LiveTvRecentRow(
                                 channels = recentChannels,
-                                favoriteChannelIds = uiState.favoriteChannelIds,
-                                epgPrograms = uiState.epgPrograms,
+                                favoriteChannelIds = favoriteChannelIds,
+                                epgPrograms = epgPrograms,
                                 nowMillis = epgNowMillis,
-                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel.id) },
+                                onFavoriteClick = { channel -> LiveTvRepository.toggleFavoriteChannel(channel) },
                                 onPlayClick = playChannel,
                                 onClear = LiveTvRepository::clearRecentChannels,
                             )
@@ -882,11 +899,11 @@ fun LiveTvScreen(
             }
         }
 
-        val guideChannel = guideChannelId?.let { channelId -> uiState.channels.firstOrNull { it.id == channelId } }
+        val guideChannel = guideChannelId?.let { channelId -> channels.firstOrNull { it.id == channelId } }
         if (guideChannel != null) {
             LiveTvEpgGuideSheet(
                 channel = guideChannel,
-                programs = uiState.epgPrograms[guideChannel.id].orEmpty(),
+                programs = epgPrograms[guideChannel.id].orEmpty(),
                 nowMillis = epgNowMillis,
                 onPlayClick = {
                     guideChannelId = null
@@ -956,6 +973,7 @@ private val LiveTvGridMinCellWidth = 108.dp
 private val LiveTvGridGap = 10.dp
 private const val LIVE_TV_RECENT_ROW_LIMIT = 12
 private const val LIVE_TV_FAVORITES_GROUP = "#favorites"
+private const val LIVE_TV_HIDDEN_GROUP = "#hidden"
 
 private fun LazyListScope.liveTvChannelGrid(
     channels: List<LiveTvChannel>,
@@ -1198,6 +1216,9 @@ private fun LiveTvChannelControls(
     languages: List<LiveTvLanguageOption>,
     selectedLanguage: String,
     onLanguageSelected: (String) -> Unit,
+    allCategories: List<LiveTvCategoryVisibility>,
+    hiddenCategories: Set<String>,
+    onHiddenCategoriesChange: (Set<String>) -> Unit,
     onAllSelected: () -> Unit,
     onRecentsSelected: () -> Unit,
     onClearRecents: () -> Unit,
@@ -1218,7 +1239,8 @@ private fun LiveTvChannelControls(
             )
         }
         val showLanguages = languages.size > 1
-        if (showLanguages || allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
+        val showCategories = allCategories.size > 1 || allCategories.any { it.key in hiddenCategories }
+        if (showLanguages || showCategories || allLabel != null || showRecents || showFavorites || categories.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .nuvioScreenSideBleed()
@@ -1236,6 +1258,13 @@ private fun LiveTvChannelControls(
                         languages = languages,
                         selectedLanguage = selectedLanguage,
                         onLanguageSelected = onLanguageSelected,
+                    )
+                }
+                if (showCategories) {
+                    LiveTvCategoriesChip(
+                        categories = allCategories,
+                        hidden = hiddenCategories,
+                        onHiddenChange = onHiddenCategoriesChange,
                     )
                 }
                 if (allLabel != null) {
@@ -1850,19 +1879,33 @@ private fun groupLiveTvChannels(
     uncategorizedLabel: String,
     favoriteChannelIds: Set<String>,
     favoritesLabel: String,
+    hiddenCategories: Set<String>,
+    hiddenGroupLabel: String,
 ): List<LiveTvChannelGroup> {
     val uncategorizedKey = uncategorizedLabel.lowercase()
-    val byCategory = channels.groupBy { categoryNameForChannel(it, uncategorizedLabel).lowercase() }
+    val names = HashMap<String, String>()
+    val byCategory = HashMap<String, MutableList<LiveTvChannel>>()
+    val hidden = mutableListOf<LiveTvChannel>()
+    channels.forEach { channel ->
+        val shown = channel.shownLiveTvCategories(hiddenCategories, uncategorizedLabel)
+        if (shown.isEmpty()) hidden += channel
+        shown.forEach { name ->
+            val key = name.lowercase()
+            names.getOrPut(key) { name }
+            byCategory.getOrPut(key) { mutableListOf() } += channel
+        }
+    }
     val categories = byCategory
         .map { (key, items) ->
             LiveTvChannelGroup(
                 key = key,
-                name = categoryNameForChannel(items.first(), uncategorizedLabel),
+                name = names.getValue(key),
                 channels = items,
                 expandedByDefault = byCategory.size == 1,
             )
         }
-        .sortedWith(compareBy<LiveTvChannelGroup> { it.key == uncategorizedKey }.thenBy { it.key })
+        .sortedWith(compareBy<LiveTvChannelGroup> { it.key == uncategorizedKey }.thenBy { it.key }) +
+        listOfNotNull(hidden.takeIf { it.isNotEmpty() }?.let { LiveTvChannelGroup(LIVE_TV_HIDDEN_GROUP, hiddenGroupLabel, it, expandedByDefault = byCategory.isEmpty()) })
     val favorites = channels.filter { it.id in favoriteChannelIds }
     if (favorites.isEmpty()) return categories
     return listOf(LiveTvChannelGroup(LIVE_TV_FAVORITES_GROUP, favoritesLabel, favorites, expandedByDefault = true)) + categories
@@ -1874,7 +1917,7 @@ private fun buildLiveTvCategoryFilterOptions(
     favoritesLabel: String,
     uncategorizedLabel: String,
 ): List<LiveTvCategoryFilterOption> {
-    val categories = channels
+    val categories = channels.withEverySource()
         .mapNotNull { channel -> channel.group?.trim()?.takeIf(String::isNotBlank) }
         .distinctBy { it.lowercase() }
         .filterNot { category ->
@@ -1883,12 +1926,14 @@ private fun buildLiveTvCategoryFilterOptions(
                 category.equals(uncategorizedLabel, ignoreCase = true)
         }
         .sortedBy { it.lowercase() }
+    val addons = liveTvAddonCategories(channels)
+    val others = categories.filter { category -> addons.none { it.equals(category, ignoreCase = true) } }
 
     return buildList {
         add(LiveTvCategoryFilterOption(allChannelsLabel, LiveTvChannelFilterMode.All))
         add(LiveTvCategoryFilterOption(favoritesLabel, LiveTvChannelFilterMode.Favorites))
         add(LiveTvCategoryFilterOption(uncategorizedLabel, LiveTvChannelFilterMode.Category, uncategorizedLabel))
-        categories.forEach { category ->
+        (addons + others).forEach { category ->
             add(LiveTvCategoryFilterOption(category, LiveTvChannelFilterMode.Category, category))
         }
     }
@@ -1913,14 +1958,16 @@ private fun filterLiveTvChannels(
                 LiveTvChannelFilterMode.Recents -> channel.id in recentOrder
                 LiveTvChannelFilterMode.Favorites -> channel.id in favoriteChannelIds
                 LiveTvChannelFilterMode.Category -> selectedCategoryName == null ||
-                    categoryNameForChannel(channel, uncategorizedGroupName).equals(selectedCategoryName, ignoreCase = true)
+                    channel.isInLiveTvCategory(selectedCategoryName, uncategorizedGroupName)
             }
         }
         .filter { channel ->
             normalizedQuery.isBlank() ||
-                channel.name.lowercase().contains(normalizedQuery) ||
-                categoryNameForChannel(channel, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
-                channel.playlistName.orEmpty().lowercase().contains(normalizedQuery)
+                channel.sources.any { source ->
+                    source.name.lowercase().contains(normalizedQuery) ||
+                        categoryNameForChannel(source, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
+                        source.playlistName.orEmpty().lowercase().contains(normalizedQuery)
+                }
         }
     return if (filterMode == LiveTvChannelFilterMode.Recents) {
         filtered.sortedBy { recentOrder[it.id] ?: Int.MAX_VALUE }.toList()

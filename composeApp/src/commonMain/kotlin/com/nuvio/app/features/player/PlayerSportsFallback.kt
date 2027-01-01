@@ -26,6 +26,7 @@ private const val SPORTS_STABLE_PLAYBACK_MS = 60_000L
 internal fun PlayerScreenRuntime.resetSportsFallback() {
     sportsFallbackJob?.cancel()
     sportsFallbackJob = null
+    resetLiveChannelFallback()
     forgetFailedSportsSources()
 }
 
@@ -56,13 +57,14 @@ internal fun PlayerScreenRuntime.BindSportsFallbackEffects(isLoading: Boolean) {
 
 internal fun PlayerScreenRuntime.trySportsFallbackAfterEnd(): Boolean {
     if (sportsFallbackJob?.isActive == true) return true
-    val session = sportsSession ?: return false
+    val session = sportsSession ?: return errorMessage == null && tryNextLiveChannelSource(message = null)
     if (errorMessage != null || session.isReplay || session.currentEvent().state == LiveTvSportsState.Finished) return false
     return startSportsFallback(message = null)
 }
 
 internal fun PlayerScreenRuntime.trySportsFallbackAfterError(message: String?): Boolean {
     if (sportsFallbackJob?.isActive == true) return true
+    if (sportsSession == null) return tryNextLiveChannelSource(message)
     return startSportsFallback(message)
 }
 

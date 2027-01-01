@@ -37,9 +37,9 @@ class LiveTvAddonChannelsTest {
         assertEquals(listOf("all", "by-country"), catalogs.map { it.catalogId })
         assertEquals(listOf(null), catalogs[0].genres)
         assertEquals(listOf<String?>("US", "UK"), catalogs[1].genres)
-        assertEquals("My TV · Countries", catalogs[1].group)
+        assertEquals("Countries", catalogs[1].catalogName)
         assertTrue(catalogs[1].supportsSkip)
-        assertEquals("My TV", liveTvAddonCatalogs(listOf(addon(plain))).single().group)
+        assertEquals("My TV", liveTvAddonCatalogs(listOf(addon(plain))).single().addonName)
         assertTrue(liveTvAddonCatalogs(listOf(addon(plain, enabled = false))).isEmpty())
     }
 
@@ -52,6 +52,7 @@ class LiveTvAddonChannelsTest {
             catalog,
         )
         assertEquals(listOf("CNN", "Canal 12"), channels.map { it.name })
+        assertEquals(setOf<String?>("My TV"), channels.mapTo(HashSet()) { it.group })
         assertEquals("CNN.us@HD", channels[0].epgId)
         assertEquals(listOf("eng"), channels[0].languages)
         assertEquals("http://l/cnn.png", channels[0].logoUrl)

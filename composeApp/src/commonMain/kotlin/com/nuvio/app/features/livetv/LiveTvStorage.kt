@@ -17,6 +17,10 @@ internal expect object LiveTvStorage {
     fun saveChannelLanguage(language: String)
     fun loadToggledChannelGroupsBlob(): String?
     fun saveToggledChannelGroupsBlob(blob: String)
+    fun loadHiddenChannelGroupsBlob(): String?
+    fun saveHiddenChannelGroupsBlob(blob: String)
+    fun loadWorkedSourcesBlob(): String?
+    fun saveWorkedSourcesBlob(blob: String)
     fun loadNavigationEnabled(): Boolean?
     fun saveNavigationEnabled(enabled: Boolean)
     fun loadStalkerSettings(): LiveTvStalkerSettings

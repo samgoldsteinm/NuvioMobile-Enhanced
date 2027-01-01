@@ -27,6 +27,33 @@ class LiveTvLanguagesTest {
     }
 
     @Test
+    fun teamsAndPlacesAreNotLanguages() {
+        listOf(
+            "Teams - Mix: Croatia vs Kazakhstan", "France v Germany", "Spanish GP", "F1 Mexico Grand Prix", "French Open Court 1",
+            "2027 United Cup Tennis 01", "(gt) MSG (zone 1)", "\uD83D\uDCFA (gt) Yes Network",
+        ).forEach { assertEquals(null, guess(it), it) }
+        assertEquals("eng", guess("ABC (koat) Albuquerque New Mexico"))
+        assertEquals("eng", guess("CBS (krqe) Albuquerque New Mexico"))
+        assertEquals("eng", guess("ABC 10 Albany Wten"))
+        assertEquals("spa", guess("Albuquerque Santa Fe Univision 14 Kluz"))
+        assertEquals("spa", guess("Real Madrid vs Getafe (Spanish)"))
+        assertEquals("spa", guess("(gt) Yes Network Latino"))
+        assertEquals("eng", guess("US: Lakers vs Celtics"))
+        assertEquals("spa", guess("GT: Canal 3"))
+    }
+
+    @Test
+    fun channelsWithoutALanguageCanComeAlong() {
+        val all = listOf("eng", "", "spa").map { LiveTvChannel(id = it, name = it, streamUrl = it, languages = listOf(it).filter(String::isNotEmpty)) }
+        assertEquals(listOf("eng"), all.inLiveTvLanguage("eng-").map { it.id })
+        assertEquals(listOf("eng", ""), all.inLiveTvLanguage("eng").map { it.id })
+        assertEquals(3, all.inLiveTvLanguage("-").size)
+        assertEquals(3, all.inLiveTvLanguage("kor-").size)
+        assertEquals("eng-", liveTvLanguageChoice("eng").copy(withUnknown = false).saved)
+        assertEquals("eng", liveTvLanguageChoice("eng-").copy(withUnknown = true).saved)
+    }
+
+    @Test
     fun playlistsSayTheLanguage() {
         val channels = parseM3uPlaylist(
             "#EXTM3U\n#EXTINF:-1 tvg-language=\"German\",Eins\nhttp://localhost/1\n#EXTINF:-1,Zwei\nhttp://localhost/2",
@@ -47,7 +74,7 @@ class LiveTvLanguagesTest {
         )
         val all = channels.withPublicLanguages(known)
 
-        assertEquals(listOf("CNN.us@SD", "Cinco.us@HD"), all.inLiveTvLanguage("eng").map { it.id })
+        assertEquals(listOf("CNN.us@SD", "Cinco.us@HD"), all.inLiveTvLanguage("eng-").map { it.id })
         assertEquals(listOf("Odd.xx@SD"), all.inLiveTvLanguage(LIVE_TV_LANGUAGE_UNKNOWN).map { it.id })
         assertEquals(3, all.inLiveTvLanguage("").size)
         // A language that went away with its playlist does not leave the screen empty.

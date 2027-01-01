@@ -64,6 +64,12 @@ import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.features.livetv.LiveTvChannel
 import com.nuvio.app.features.livetv.inLiveTvLanguage
+import com.nuvio.app.features.livetv.isInLiveTvCategory
+import com.nuvio.app.features.livetv.isLiveTvCategoryHidden
+import com.nuvio.app.features.livetv.liveTvAddonCategories
+import com.nuvio.app.features.livetv.mergedLiveTvChannels
+import com.nuvio.app.features.livetv.sources
+import com.nuvio.app.features.livetv.withEverySource
 import com.nuvio.app.features.livetv.LiveTvEpgProgram
 import com.nuvio.app.features.livetv.LiveTvEpgProgressBar
 import com.nuvio.app.features.livetv.LiveTvRepository
@@ -91,7 +97,7 @@ import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 fun PlayerLiveChannelsPanel(
     visible: Boolean,
     channels: List<LiveTvChannel>,
-    currentStreamUrl: String?,
+    currentChannelId: String?,
     onChannelSelected: (LiveTvChannel) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -101,11 +107,16 @@ fun PlayerLiveChannelsPanel(
         if (visible) LiveTvRepository.ensureChannelsLoaded()
     }
     val liveTvUiState by LiveTvRepository.uiState.collectAsStateWithLifecycle()
-    val favoriteChannelIds = liveTvUiState.favoriteChannelIds
-    @Suppress("NAME_SHADOWING")
-    val channels = remember(channels, liveTvUiState.channelLanguage) {
+    val merged = remember(channels, liveTvUiState.channelLanguage) {
         channels.inLiveTvLanguage(liveTvUiState.channelLanguage)
+            .mergedLiveTvChannels()
     }
+    @Suppress("NAME_SHADOWING")
+    val channels = merged.channels
+    val favoriteChannelIds = remember(merged, liveTvUiState.favoriteChannelIds) { merged.favorites(liveTvUiState.favoriteChannelIds) }
+    val epgPrograms = remember(merged, liveTvUiState.epgPrograms) { merged.programs(liveTvUiState.epgPrograms) }
+    @Suppress("NAME_SHADOWING")
+    val currentChannelId = currentChannelId?.let(merged::shownId)
     val epgNowMillis = rememberLiveTvEpgNowMillis()
     val colorScheme = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
@@ -126,6 +137,7 @@ fun PlayerLiveChannelsPanel(
 
     val categoryOptions = remember(
         channels,
+        liveTvUiState.hiddenChannelGroups,
         allChannelsLabel,
         favoritesLabel,
         uncategorizedLabel,
@@ -135,7 +147,7 @@ fun PlayerLiveChannelsPanel(
             allChannelsLabel = allChannelsLabel,
             favoritesLabel = favoritesLabel,
             uncategorizedLabel = uncategorizedLabel,
-        )
+        ).filterNot { it.categoryName != null && isLiveTvCategoryHidden(it.categoryName, liveTvUiState.hiddenChannelGroups, uncategorizedLabel) }
     }
     val visibleChannels = remember(
         channels,
@@ -290,9 +302,9 @@ fun PlayerLiveChannelsPanel(
                                     ) { channel ->
                                         LiveChannelRow(
                                             channel = channel,
-                                            isCurrent = channel.streamUrl == currentStreamUrl,
+                                            isCurrent = channel.id == currentChannelId,
                                             onClick = { onChannelSelected(channel) },
-                                            programs = liveTvUiState.epgPrograms[channel.id].orEmpty(),
+                                            programs = epgPrograms[channel.id].orEmpty(),
                                             nowMillis = epgNowMillis,
                                         )
                                     }
@@ -684,7 +696,7 @@ private fun buildPlayerLiveChannelCategoryFilterOptions(
     favoritesLabel: String,
     uncategorizedLabel: String,
 ): List<PlayerLiveChannelCategoryFilterOption> {
-    val categories = channels
+    val categories = channels.withEverySource()
         .mapNotNull { channel -> channel.group?.trim()?.takeIf(String::isNotBlank) }
         .distinctBy { it.lowercase() }
         .filterNot { category ->
@@ -693,12 +705,14 @@ private fun buildPlayerLiveChannelCategoryFilterOptions(
                 category.equals(uncategorizedLabel, ignoreCase = true)
         }
         .sortedBy { it.lowercase() }
+    val addons = liveTvAddonCategories(channels)
+    val others = categories.filter { category -> addons.none { it.equals(category, ignoreCase = true) } }
 
     return buildList {
         add(PlayerLiveChannelCategoryFilterOption(allChannelsLabel, PlayerLiveChannelFilterMode.All))
         add(PlayerLiveChannelCategoryFilterOption(favoritesLabel, PlayerLiveChannelFilterMode.Favorites))
         add(PlayerLiveChannelCategoryFilterOption(uncategorizedLabel, PlayerLiveChannelFilterMode.Category, uncategorizedLabel))
-        categories.forEach { category ->
+        (addons + others).forEach { category ->
             add(PlayerLiveChannelCategoryFilterOption(category, PlayerLiveChannelFilterMode.Category, category))
         }
     }
@@ -720,14 +734,16 @@ private fun filterPlayerLiveChannels(
                 PlayerLiveChannelFilterMode.All -> true
                 PlayerLiveChannelFilterMode.Favorites -> channel.id in favoriteChannelIds
                 PlayerLiveChannelFilterMode.Category -> selectedCategoryName == null ||
-                    playerLiveChannelCategoryName(channel, uncategorizedGroupName).equals(selectedCategoryName, ignoreCase = true)
+                    channel.isInLiveTvCategory(selectedCategoryName, uncategorizedGroupName)
             }
         }
         .filter { channel ->
             normalizedQuery.isBlank() ||
-                channel.name.lowercase().contains(normalizedQuery) ||
-                playerLiveChannelCategoryName(channel, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
-                channel.playlistName.orEmpty().lowercase().contains(normalizedQuery)
+                channel.sources.any { source ->
+                    source.name.lowercase().contains(normalizedQuery) ||
+                        playerLiveChannelCategoryName(source, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
+                        source.playlistName.orEmpty().lowercase().contains(normalizedQuery)
+                }
         }
         .sortedBy { it.name.lowercase() }
         .toList()

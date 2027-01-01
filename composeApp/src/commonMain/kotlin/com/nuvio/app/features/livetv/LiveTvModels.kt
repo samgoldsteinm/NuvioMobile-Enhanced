@@ -20,7 +20,12 @@ data class LiveTvChannel(
     val languages: List<String> = emptyList(),
     /** Set when the channel comes from an add-on. */
     val addon: LiveTvAddonVideo? = null,
-)
+    /** The same channel from other playlists and add-ons, set where lists show each channel once. */
+    val otherSources: List<LiveTvChannel> = emptyList(),
+) {
+    /** Takes a while for a long list, so the repository reads it in the background first. */
+    internal val traits: LiveTvChannelTraits by lazy(LazyThreadSafetyMode.PUBLICATION) { liveTvChannelTraits(name, epgId) }
+}
 
 data class LiveTvEpgProgram(
     val title: String,
@@ -89,6 +94,8 @@ data class LiveTvUiState(
     val isChannelGridEnabled: Boolean = false,
     val channelLanguage: String = "",
     val toggledChannelGroups: Set<String> = emptySet(),
+    /** Keys from [liveTvCategoryKey]. */
+    val hiddenChannelGroups: Set<String> = emptySet(),
     val isNavigationEnabled: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
