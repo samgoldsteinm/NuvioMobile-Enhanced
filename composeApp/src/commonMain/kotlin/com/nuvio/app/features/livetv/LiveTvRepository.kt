@@ -1,6 +1,7 @@
 package com.nuvio.app.features.livetv
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.player.PlaybackDrm
 import com.nuvio.app.features.player.PlaybackDrmRegistry
@@ -13,11 +14,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -40,6 +44,113 @@ object LiveTvRepository {
     private var detectedEpgUrls: List<String> = emptyList()
     private val epgGuideCache = mutableMapOf<String, LiveTvCachedEpgGuide>()
 
+    private var ownChannels: List<LiveTvChannel> = emptyList()
+    private var isOwnLoading = false
+    private var ownError: String? = null
+
+    private var addonChannels: List<LiveTvChannel> = emptyList()
+    private var addonChannelsKey = ""
+    private var addonCatalogs: List<LiveTvAddonCatalog>? = null
+    private var addonSignature: String? = null
+    private var addonsLoadedAtMillis = 0L
+    private var isAddonsLoading = false
+    private var addonError: String? = null
+    private var addonRestoreJob: Job? = null
+    private var addonJob: Job? = null
+
+    private fun publishChannels(isLoading: Boolean = isOwnLoading, error: String? = null) {
+        isOwnLoading = isLoading
+        ownError = error
+        publishAllChannels()
+    }
+
+    private fun clearOwnChannels() {
+        ownChannels = emptyList()
+        publishChannels(isLoading = false)
+    }
+
+    private fun publishAllChannels() {
+        val channels = if (addonChannels.isEmpty()) ownChannels else ownChannels + addonChannels
+        _uiState.value = _uiState.value.copy(
+            channels = channels,
+            isLoading = isOwnLoading || isAddonsLoading,
+            errorMessage = listOfNotNull(
+                ownError.takeUnless { it == NO_CHANNELS_MESSAGE && (channels.isNotEmpty() || isAddonsLoading) },
+                addonError,
+            ).joinToString("\n").ifBlank { null },
+        )
+    }
+
+    /** Shows the add-on channels of last time at once, then follows the add-ons that are installed. */
+    private fun followAddons() {
+        addonRestoreJob = scope.launch {
+            val saved = withContext(Dispatchers.Default) {
+                LiveTvAddonChannelStore.load()?.let { it to it.channels.map(LiveTvCachedAddonChannel::toChannel) }
+            } ?: return@launch
+            if (saved.second.isEmpty()) return@launch
+            addonSignature = saved.first.signature
+            addonsLoadedAtMillis = saved.first.savedAtMillis
+            setAddonChannels(saved.second)
+            _uiState.value = _uiState.value.copy(hasAddonChannels = true)
+            publishAllChannels()
+            publishNavigationVisibility()
+        }
+        scope.launch {
+            addonRestoreJob?.join()
+            AddonRepository.uiState.collectLatest { state ->
+                // Add-ons arrive one by one when the app starts, after an empty list.
+                val isSettled = state.addons.isNotEmpty() && state.addons.none { it.enabled && it.manifest == null && it.isRefreshing }
+                if (!isSettled) delay(ADDONS_SETTLE_MILLIS)
+                val catalogs = withContext(Dispatchers.Default) { liveTvAddonCatalogs(state.addons) }
+                if (catalogs == addonCatalogs) return@collectLatest
+                addonCatalogs = catalogs
+                _uiState.value = _uiState.value.copy(hasAddonChannels = catalogs.isNotEmpty())
+                publishNavigationVisibility()
+                loadAddonChannels(force = false)
+            }
+        }
+    }
+
+    private suspend fun setAddonChannels(channels: List<LiveTvChannel>) {
+        addonChannelsKey = withContext(Dispatchers.Default) {
+            if (channels.isEmpty()) "" else "#a${channels.size}:${channels.map { it.id to it.name }.hashCode()}"
+        }
+        addonChannels = channels
+    }
+
+    private fun loadAddonChannels(force: Boolean) {
+        val catalogs = addonCatalogs ?: return
+        if (!channelsRequested && catalogs.isNotEmpty()) return
+        val signature = liveTvAddonSignature(catalogs)
+        val now = Clock.System.now().toEpochMilliseconds()
+        addonJob?.cancel()
+        if (!force && signature == addonSignature && now - addonsLoadedAtMillis in 0 until ADDON_CHANNELS_TTL_MILLIS) {
+            if (isAddonsLoading) {
+                isAddonsLoading = false
+                publishAllChannels()
+            }
+            return
+        }
+        isAddonsLoading = catalogs.isNotEmpty()
+        publishAllChannels()
+        addonJob = scope.launch {
+            val previous = addonChannels
+            val result = withContext(Dispatchers.Default) { loadLiveTvAddonChannels(catalogs, previous, ::httpGetText) }
+            setAddonChannels(result.channels)
+            isAddonsLoading = false
+            addonError = result.failedAddonNames.takeIf { it.isNotEmpty() }
+                ?.let { "Some add-ons did not send their channels: ${it.joinToString()}" }
+            // One that failed is asked again the next time.
+            addonSignature = signature.takeIf { result.failedAddonNames.isEmpty() }
+            addonsLoadedAtMillis = now
+            publishAllChannels()
+            withContext(Dispatchers.Default) {
+                LiveTvAddonChannelStore.save(addonSignature.orEmpty(), now, result.channels)
+            }
+            if (result.channels != previous || !isOwnLoading && _uiState.value.epgPrograms.isEmpty()) refreshEpg(force = false)
+        }
+    }
+
     fun ensureLoaded() {
         if (hasLoaded) return
         hasLoaded = true
@@ -60,32 +171,40 @@ object LiveTvRepository {
             isEpgAutoDetectEnabled = LiveTvStorage.loadEpgAutoDetectEnabled() ?: true,
         )
         publishNavigationVisibility()
+        followAddons()
     }
 
     fun ensureChannelsLoaded() {
         ensureLoaded()
         if (channelsRequested) return
         channelsRequested = true
+        loadAddonChannels(force = false)
         val state = _uiState.value
-        if (!state.hasPlaylist) return
+        if (!state.hasOwnSource) {
+            scope.launch {
+                addonRestoreJob?.join()
+                restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
+                refreshEpg(force = false)
+            }
+            return
+        }
         val signature = liveTvChannelSourceSignature(state)
-        _uiState.value = state.copy(isLoading = true, errorMessage = null)
+        publishChannels(isLoading = true)
         refreshJob = scope.launch {
+            // The saved guide was matched to the add-on channels as well.
+            addonRestoreJob?.join()
             val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels() }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
             restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
                 detectedEpgUrls = cachedChannels.epgUrls
                 channelsSignature = signature
-                _uiState.value = _uiState.value.copy(
-                    channels = cachedChannels.channels,
-                    isLoading = false,
-                    errorMessage = null,
-                )
+                ownChannels = cachedChannels.channels
+                publishChannels(isLoading = false)
                 refreshEpg(force = false)
                 return@launch
             }
-            refresh()
+            refreshOwnChannels()
         }
     }
 
@@ -101,13 +220,11 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(
             playlistUrl = playlists.firstEnabledUrlSource(),
             playlists = playlists,
-            channels = emptyList(),
-            isLoading = false,
-            errorMessage = null,
         )
+        clearOwnChannels()
         publishNavigationVisibility()
         if (playlists.isNotEmpty()) {
-            refresh()
+            refreshOwnChannels()
         }
     }
 
@@ -133,7 +250,7 @@ object LiveTvRepository {
             errorMessage = null,
         )
         publishNavigationVisibility()
-        refresh()
+        refreshOwnChannels()
     }
 
     fun addLocalPlaylist(fileName: String?, content: String) {
@@ -166,7 +283,7 @@ object LiveTvRepository {
             errorMessage = null,
         )
         publishNavigationVisibility()
-        refresh()
+        refreshOwnChannels()
     }
 
     fun updatePlaylist(playlistId: String, name: String, source: String) {
@@ -202,7 +319,7 @@ object LiveTvRepository {
             errorMessage = null,
         )
         publishNavigationVisibility()
-        refresh()
+        refreshOwnChannels()
     }
 
     fun removePlaylist(playlistId: String) {
@@ -212,13 +329,11 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(
             playlistUrl = playlists.firstEnabledUrlSource(),
             playlists = playlists,
-            channels = emptyList(),
-            isLoading = false,
-            errorMessage = null,
         )
+        clearOwnChannels()
         publishNavigationVisibility()
         if (playlists.any { it.isEnabled }) {
-            refresh()
+            refreshOwnChannels()
         }
     }
 
@@ -238,13 +353,11 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(
             playlistUrl = playlists.firstEnabledUrlSource(),
             playlists = playlists,
-            channels = emptyList(),
-            isLoading = false,
-            errorMessage = null,
         )
+        clearOwnChannels()
         publishNavigationVisibility()
         if (playlists.any { it.isEnabled }) {
-            refresh()
+            refreshOwnChannels()
         }
     }
 
@@ -268,7 +381,7 @@ object LiveTvRepository {
         LiveTvStorage.saveStalkerSettings(normalized)
         _uiState.value = _uiState.value.copy(stalkerSettings = normalized, errorMessage = null)
         publishNavigationVisibility()
-        refresh()
+        refreshOwnChannels()
     }
 
     fun saveXtreamSettings(settings: LiveTvXtreamSettings) {
@@ -281,7 +394,7 @@ object LiveTvRepository {
         LiveTvStorage.saveXtreamSettings(normalized)
         _uiState.value = _uiState.value.copy(xtreamSettings = normalized, errorMessage = null)
         publishNavigationVisibility()
-        refresh()
+        refreshOwnChannels()
     }
 
     fun removeStalker() = saveStalkerSettings(LiveTvStalkerSettings())
@@ -296,25 +409,45 @@ object LiveTvRepository {
     }
 
     suspend fun prepareForPlayback(channel: LiveTvChannel): LiveTvChannel {
-        val playable = if (channel.stalkerCommand.isNullOrBlank()) channel
-        else preparePortalChannelForPlayback(channel, _uiState.value.stalkerSettings)
+        val playable = when {
+            channel.addon != null -> firstLiveTvAddonSource(channel)
+            channel.stalkerCommand.isNullOrBlank() -> channel
+            else -> preparePortalChannelForPlayback(channel, _uiState.value.stalkerSettings)
+        }
         PlaybackDrmRegistry.register(playable.streamUrl, playable.drm)
         return playable
     }
 
+    /** Like [prepareForPlayback], but null when the app's stream list should open instead. */
+    suspend fun prepareToOpen(channel: LiveTvChannel): LiveTvChannel? {
+        if (channel.addon == null) return prepareForPlayback(channel)
+        // The list shows its own progress while a slow add-on answers.
+        return withTimeoutOrNull(6_000L) { onlyLiveTvAddonSource(channel) }?.also { PlaybackDrmRegistry.register(it.streamUrl, it.drm) }
+    }
+
     fun refresh() {
         ensureLoaded()
+        channelsRequested = true
+        loadAddonChannels(force = true)
+        refreshOwnChannels()
+    }
+
+    private fun refreshOwnChannels() {
+        if (!channelsRequested) {
+            channelsRequested = true
+            loadAddonChannels(force = false)
+        }
         val currentState = _uiState.value
         val playlists = currentState.playlists
-        if (!currentState.hasPlaylist) {
+        if (!currentState.hasOwnSource) {
+            refreshJob?.cancel()
             _uiState.value = _uiState.value.copy(
                 playlistUrl = "",
                 playlists = emptyList(),
-                channels = emptyList(),
-                isLoading = false,
-                errorMessage = null,
             )
+            clearOwnChannels()
             publishNavigationVisibility()
+            refreshEpg(force = false)
             return
         }
 
@@ -325,16 +458,15 @@ object LiveTvRepository {
             _uiState.value = _uiState.value.copy(
                 playlistUrl = "",
                 playlists = playlists,
-                channels = emptyList(),
-                isLoading = false,
-                errorMessage = null,
             )
+            refreshJob?.cancel()
+            clearOwnChannels()
+            refreshEpg(force = false)
             return
         }
 
-        channelsRequested = true
         val signature = liveTvChannelSourceSignature(currentState)
-        _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+        publishChannels(isLoading = true)
         refreshJob?.cancel()
         refreshJob = scope.launch {
             val loadedChannels = mutableListOf<LiveTvChannel>()
@@ -404,7 +536,7 @@ object LiveTvRepository {
                 log.w(error) { "Failed to load channel languages" }
                 distinctChannels
             }
-            val previousChannels = _uiState.value.channels
+            val previousChannels = ownChannels
             val keepPrevious = fetchedChannels.isEmpty() &&
                 failedPlaylistNames.isNotEmpty() &&
                 previousChannels.isNotEmpty() &&
@@ -413,11 +545,13 @@ object LiveTvRepository {
             _uiState.value = _uiState.value.copy(
                 playlistUrl = playlists.firstEnabledUrlSource(),
                 playlists = playlists,
-                channels = channels,
+            )
+            ownChannels = channels
+            publishChannels(
                 isLoading = false,
-                errorMessage = when {
+                error = when {
                     channels.isEmpty() && failedPlaylistNames.isNotEmpty() -> "Playlist could not be loaded."
-                    channels.isEmpty() -> "No channels found in these playlists."
+                    channels.isEmpty() -> NO_CHANNELS_MESSAGE
                     failedPlaylistNames.isNotEmpty() -> "Some playlists could not be loaded: ${failedPlaylistNames.joinToString()}"
                     else -> null
                 },
@@ -490,7 +624,7 @@ object LiveTvRepository {
         }
 
         if (!force && applyRestoredEpg()) return
-        val epgSignature = liveTvEpgSignature(state, requests)
+        val epgSignature = liveTvEpgSignature(state, requests) + addonChannelsKey
 
         _uiState.value = state.copy(isEpgLoading = true, epgErrorMessage = null)
         epgJob = scope.launch {
@@ -547,7 +681,7 @@ object LiveTvRepository {
         if (state.channels.isEmpty()) return false
         val requests = buildEpgRequests(state)
         if (requests.isEmpty()) return false
-        if (restored.signature != liveTvEpgSignature(state, requests)) return false
+        if (restored.signature != liveTvEpgSignature(state, requests) + addonChannelsKey) return false
         if (Clock.System.now().toEpochMilliseconds() - restored.savedAtMillis >= LIVE_TV_EPG_CACHE_TTL_MILLIS) return false
         _uiState.value = state.copy(
             epgPrograms = restored.programs,
@@ -690,6 +824,9 @@ object LiveTvRepository {
 }
 
 private const val LIVE_TV_MAX_RECENT_CHANNELS = 30
+private const val NO_CHANNELS_MESSAGE = "No channels found in these playlists."
+private const val ADDONS_SETTLE_MILLIS = 8_000L
+private const val ADDON_CHANNELS_TTL_MILLIS = 6L * 60L * 60L * 1000L
 
 private const val LIVE_TV_EPG_CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L
 

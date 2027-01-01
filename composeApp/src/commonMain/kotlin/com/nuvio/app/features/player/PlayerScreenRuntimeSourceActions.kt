@@ -27,6 +27,7 @@ import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.live_tv_channel_no_source
 import nuvio.composeapp.generated.resources.youtube_resolution_failed
 import org.jetbrains.compose.resources.getString
 
@@ -383,7 +384,14 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     resetSportsFallback()
     scope.launch {
-        val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrDefault(channel)
+        val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            if (channel.addon != null) {
+                NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
+                return@launch
+            }
+            channel
+        }
         switchToPreparedLiveChannel(playableChannel)
     }
 }

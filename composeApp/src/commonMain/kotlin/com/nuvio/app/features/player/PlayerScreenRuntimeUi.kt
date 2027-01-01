@@ -658,7 +658,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
         val pipAvailable = isIos && playerSettingsUiState.miniPlayerEnabled &&
             playerController?.isPictureInPictureSupported() == true
         PlayerControlsShell(
-            title = title,
+            title = if (isLiveTvPlayback) activeStreamTitle else title,
             titleLogo = playerTitleLogo,
             showTitleLogo = showPlayerTitleLogo,
             streamTitle = activeStreamTitle,
@@ -841,7 +841,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     openExternal(
                         ExternalPlayerPlaybackRequest(
                             sourceUrl = activeSourceUrl,
-                            title = title,
+                            title = if (isLiveTvPlayback) activeStreamTitle else title,
                             streamTitle = activeStreamTitle,
                             sourceHeaders = activeSourceHeaders,
                             resumePositionMs = playbackSnapshot.positionMs,

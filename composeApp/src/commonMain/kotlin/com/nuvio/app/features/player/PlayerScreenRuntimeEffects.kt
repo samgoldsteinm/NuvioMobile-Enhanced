@@ -1097,7 +1097,7 @@ private suspend fun PlayerScreenRuntime.resolveCreditsMarkerIntervals(
 private fun PlayerScreenRuntime.buildNowPlayingInfo(): PlayerNowPlayingInfo {
     val isEpisode = activeSeasonNumber != null && activeEpisodeNumber != null
     return PlayerNowPlayingInfo(
-        title = title.ifBlank { activeStreamTitle },
+        title = (if (isLiveTvPlayback) activeStreamTitle else title).ifBlank { activeStreamTitle },
         subtitle = buildNowPlayingSubtitle(
             isEpisode = isEpisode,
             seasonNumber = activeSeasonNumber,
