@@ -431,15 +431,15 @@ internal fun AppGate(
             val rememberedLockedProfile = profiles.find {
                 it.profileIndex == ProfileRepository.activeProfileId
             }
-            if (
-                rememberedLockedProfile?.pinEnabled == true &&
-                rememberedLockedProfile.profileIndex == 1
-            ) {
+            if (rememberedLockedProfile?.pinEnabled == true) {
                 startupBiometricInProgress = true
                 try {
                     snapshotFlow { introHoldElapsed }.first { it }
                     val biometricResult = try {
-                        ProfileBiometricAuth.authenticate(1, rememberedLockedProfile.userId)
+                        ProfileBiometricAuth.authenticate(
+                            rememberedLockedProfile.profileIndex,
+                            rememberedLockedProfile.userId,
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

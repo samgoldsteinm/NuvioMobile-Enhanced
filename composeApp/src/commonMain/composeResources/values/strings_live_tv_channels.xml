@@ -7,6 +7,13 @@
     <string name="live_tv_language_unknown">Language not listed</string>
     <string name="live_tv_language_and_unknown">%1$s + not listed</string>
     <string name="live_tv_language_include_unknown">Also show channels with no language listed (%1$d)</string>
+    <string name="live_tv_region_title">Channel region</string>
+    <string name="live_tv_region_all">All regions</string>
+    <string name="live_tv_region_unknown">Region not listed</string>
+    <string name="live_tv_region_include_unknown">Also show channels with no region listed (%1$d)</string>
+    <string name="live_tv_region_search_placeholder">Search regions</string>
+    <string name="live_tv_region_no_matches">No matching regions</string>
+    <string name="live_tv_no_filtered_channels_message">No channels match the language and region you chose. Change one of them to see more.</string>
     <string name="live_tv_categories_title">Categories</string>
     <string name="live_tv_categories_description">Uncheck the ones you don’t want in the category list. Their channels stay in All channels, the guide and search.</string>
     <string name="live_tv_categories_hidden_count">Categories (%1$d hidden)</string>

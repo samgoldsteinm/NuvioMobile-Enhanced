@@ -18,6 +18,8 @@ data class LiveTvChannel(
     val catchup: LiveTvCatchup? = null,
     /** Three letter codes, empty when the playlist gives no hint. */
     val languages: List<String> = emptyList(),
+    /** From [guessLiveTvRegion], null when nothing says where the channel is from. */
+    val region: String? = null,
     /** Set when the channel comes from an add-on. */
     val addon: LiveTvAddonVideo? = null,
     /** The same channel from other playlists and add-ons, set where lists show each channel once. */
@@ -93,6 +95,7 @@ data class LiveTvUiState(
     val recentChannelIds: List<String> = emptyList(),
     val isChannelGridEnabled: Boolean = false,
     val channelLanguage: String = "",
+    val channelRegion: String = "",
     val toggledChannelGroups: Set<String> = emptySet(),
     /** Keys from [liveTvCategoryKey]. */
     val hiddenChannelGroups: Set<String> = emptySet(),

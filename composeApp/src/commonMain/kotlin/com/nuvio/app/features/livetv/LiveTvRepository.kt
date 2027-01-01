@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -170,6 +172,7 @@ object LiveTvRepository {
             recentChannelIds = loadRecentChannelIds(),
             isChannelGridEnabled = LiveTvStorage.loadChannelViewMode() == "grid",
             channelLanguage = LiveTvStorage.loadChannelLanguage().orEmpty(),
+            channelRegion = LiveTvStorage.loadChannelRegion().orEmpty(),
             toggledChannelGroups = LiveTvStorage.loadToggledChannelGroupsBlob().orEmpty().lineSequence().filter(String::isNotBlank).toSet(),
             // Each line starts with "=", so the empty key of channels without a category is kept.
             hiddenChannelGroups = LiveTvStorage.loadHiddenChannelGroupsBlob().orEmpty().lineSequence()
@@ -205,15 +208,16 @@ object LiveTvRepository {
                 LiveTvCacheStore.loadChannels()?.also { saved -> saved.channels.forEach { it.traits } }
             }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
-            restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
                 detectedEpgUrls = cachedChannels.epgUrls
                 channelsSignature = signature
                 ownChannels = cachedChannels.channels
                 publishChannels(isLoading = false)
+                restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
                 refreshEpg(force = false)
                 return@launch
             }
+            restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             refreshOwnChannels()
         }
     }
@@ -688,25 +692,32 @@ object LiveTvRepository {
         if (!force && applyRestoredEpg()) return
         val epgSignature = liveTvEpgSignature(state, requests) + addonChannelsKey
 
-        _uiState.value = state.copy(isEpgLoading = true, epgErrorMessage = null)
+        _uiState.value = state.copy(
+            // The guide of last time is shown until the new one is there.
+            epgPrograms = state.epgPrograms.ifEmpty { restoredEpg?.programs.orEmpty() },
+            isEpgLoading = true,
+            epgErrorMessage = null,
+        )
         epgJob = scope.launch {
+            val wanted = withContext(Dispatchers.Default) { LiveTvWantedPrograms(state.channels) }
+            val turns = Semaphore(EPG_GUIDES_AT_ONCE)
             val nowMillis = Clock.System.now().toEpochMilliseconds()
             val guides = mutableListOf<LiveTvEpgGuide>()
             val failedGuideNames = mutableListOf<String>()
             val results = requests.map { request ->
                 val cached = epgGuideCache[request.cacheKey]
-                    ?.takeIf { !force && nowMillis - it.loadedAtMillis < LIVE_TV_EPG_CACHE_TTL_MILLIS }
+                    ?.takeIf { !force && nowMillis - it.loadedAtMillis < LIVE_TV_EPG_CACHE_TTL_MILLIS && it.wanted.covers(wanted) }
                 if (cached != null) {
                     async { Result.success(cached.guide) }
                 } else {
-                    async { runCatching { withContext(Dispatchers.Default) { request.load(nowMillis) } } }
+                    async { runCatching { turns.withPermit { withContext(Dispatchers.Default) { request.load(nowMillis, wanted) } } } }
                 }
             }.awaitAll()
             requests.zip(results).forEach { (request, result) ->
                 result.fold(
                     onSuccess = { guide ->
                         if (epgGuideCache[request.cacheKey]?.guide !== guide) {
-                            epgGuideCache[request.cacheKey] = LiveTvCachedEpgGuide(guide, nowMillis)
+                            epgGuideCache[request.cacheKey] = LiveTvCachedEpgGuide(guide, nowMillis, wanted)
                         }
                         guides += guide
                     },
@@ -764,7 +775,7 @@ object LiveTvRepository {
         }
         return buildList {
             urls.forEach { (url, label) ->
-                add(LiveTvEpgRequest(cacheKey = "xmltv:$url", label = label) { nowMillis -> fetchXmltvGuide(url, nowMillis) })
+                add(LiveTvEpgRequest(cacheKey = "xmltv:$url", label = label) { nowMillis, wanted -> fetchXmltvGuide(url, nowMillis, wanted) })
             }
             val stalkerSettings = state.stalkerSettings
             if (state.isEpgAutoDetectEnabled && stalkerSettings.isConfigured && stalkerSettings.isEnabled) {
@@ -772,7 +783,7 @@ object LiveTvRepository {
                     LiveTvEpgRequest(
                         cacheKey = "stalker:${stalkerSettings.portalUrl}:${stalkerSettings.macAddress}",
                         label = "Stalker Portal",
-                    ) { nowMillis ->
+                    ) { nowMillis, _ ->
                         fetchStalkerEpgGuide(
                             settings = stalkerSettings,
                             windowStartMillis = nowMillis - LIVE_TV_EPG_PAST_WINDOW_MILLIS,
@@ -821,6 +832,12 @@ object LiveTvRepository {
         ensureLoaded()
         LiveTvStorage.saveChannelLanguage(language)
         _uiState.value = _uiState.value.copy(channelLanguage = language)
+    }
+
+    fun setChannelRegion(region: String) {
+        ensureLoaded()
+        LiveTvStorage.saveChannelRegion(region)
+        _uiState.value = _uiState.value.copy(channelRegion = region)
     }
 
     fun setHiddenChannelGroups(hidden: Set<String>) {
@@ -891,6 +908,7 @@ private const val NO_CHANNELS_MESSAGE = "No channels found in these playlists."
 private const val ADDONS_SETTLE_MILLIS = 8_000L
 private const val ADDON_CHANNELS_TTL_MILLIS = 6L * 60L * 60L * 1000L
 
+private const val EPG_GUIDES_AT_ONCE = 2
 private const val LIVE_TV_EPG_CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L
 
 private fun liveTvEpgSignature(state: LiveTvUiState, requests: List<LiveTvEpgRequest>): String =
@@ -900,12 +918,13 @@ private fun liveTvEpgSignature(state: LiveTvUiState, requests: List<LiveTvEpgReq
 internal data class LiveTvCachedEpgGuide(
     val guide: LiveTvEpgGuide,
     val loadedAtMillis: Long,
+    val wanted: LiveTvWantedPrograms,
 )
 
 internal class LiveTvEpgRequest(
     val cacheKey: String,
     val label: String,
-    val load: suspend (Long) -> LiveTvEpgGuide,
+    val load: suspend (Long, LiveTvWantedPrograms) -> LiveTvEpgGuide,
 )
 
 internal fun parseM3uEpgUrls(payload: String): List<String> {
@@ -983,6 +1002,7 @@ internal fun parseM3uPlaylist(
                             language = info?.language,
                             country = info?.country,
                         ),
+                        region = guessLiveTvRegion(name = name, group = info?.group, epgId = info?.epgId, country = info?.country),
                     )
                     pendingInfo = null
                     pendingHeaders.clear()

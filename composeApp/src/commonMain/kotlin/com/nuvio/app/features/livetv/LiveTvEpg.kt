@@ -1,13 +1,9 @@
 package com.nuvio.app.features.livetv
 
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
-import com.nuvio.app.features.addons.httpRequestRaw
-
 internal const val LIVE_TV_EPG_PAST_WINDOW_MILLIS = 3L * 60L * 60L * 1000L
 internal const val LIVE_TV_EPG_FUTURE_WINDOW_MILLIS = 48L * 60L * 60L * 1000L
 private const val LIVE_TV_EPG_DEFAULT_DURATION_MILLIS = 60L * 60L * 1000L
-private const val LIVE_TV_EPG_MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
-private const val LIVE_TV_EPG_MAX_XML_BYTES = 160 * 1024 * 1024
+private const val LIVE_TV_EPG_MAX_XML_BYTES = 512L * 1024L * 1024L
 
 private val epgRequestHeaders = mapOf(
     "Accept" to "application/xml, text/xml, application/gzip, application/octet-stream, */*",
@@ -18,17 +14,15 @@ internal data class LiveTvEpgGuide(
     val programsByEpgKey: Map<String, List<LiveTvEpgProgram>> = emptyMap(),
     val epgKeysByName: Map<String, List<String>> = emptyMap(),
     val programsByChannelId: Map<String, List<LiveTvEpgProgram>> = emptyMap(),
+    /** Empty when the guide is for several countries; null when it has to be read from the programs. */
+    val guideCountry: String? = null,
 ) {
     /** "cnn.us@hd" and "cnn.us@sd" are feeds of one channel. */
     private val epgKeysByChannel: Map<String, List<String>> by lazy {
         programsByEpgKey.keys.groupBy { it.substringBefore('@') }.mapValues { (_, keys) -> keys.sortedBy(::epgFeedOrder) }
     }
 
-    /** A guide is mostly for one country, so its channels that do not name one are taken to be from there. */
-    private val usualCountry: String? by lazy {
-        val countries = programsByEpgKey.keys.mapNotNull(::liveTvCountryOfEpgId)
-        countries.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value * 5 >= countries.size * 4 }?.key
-    }
+    private val usualCountry: String? by lazy { (guideCountry ?: usualEpgCountry(programsByEpgKey.keys))?.takeIf(String::isNotEmpty) }
 
     fun programsOfChannel(epgKey: String, country: String?): List<LiveTvEpgProgram>? =
         epgKeysByChannel[epgKey.substringBefore('@')]?.firstOrNull { isFrom(country, it) }?.let(programsByEpgKey::get)
@@ -43,112 +37,38 @@ internal data class LiveTvEpgGuide(
     }
 }
 
+/** A guide is mostly for one country, so its channels that do not name one are taken to be from there. */
+internal fun usualEpgCountry(epgKeys: Set<String>): String? {
+    val countries = epgKeys.mapNotNull(::liveTvCountryOfEpgId)
+    return countries.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value * 5 >= countries.size * 4 }?.key
+}
+
 private fun epgFeedOrder(key: String): Int = when (key.substringAfter('@', "")) {
     "", "sd", "hd" -> 0
     "east" -> 1
     else -> 2
 }
 
-internal suspend fun fetchXmltvGuide(url: String, nowMillis: Long): LiveTvEpgGuide {
-    val xml = downloadXmltv(url)
-    return parseXmltvGuide(
-        xml = xml,
+/** Downloads a guide, unpacks it if it is gzipped, and hands it over piece by piece. */
+internal expect suspend fun liveTvDownloadGuide(
+    url: String,
+    headers: Map<String, String>,
+    onBytes: (bytes: ByteArray, length: Int) -> Unit,
+)
+
+internal suspend fun fetchXmltvGuide(url: String, nowMillis: Long, wanted: LiveTvWantedPrograms): LiveTvEpgGuide {
+    val reader = LiveTvXmltvReader(
         windowStartMillis = nowMillis - LIVE_TV_EPG_PAST_WINDOW_MILLIS,
         windowEndMillis = nowMillis + LIVE_TV_EPG_FUTURE_WINDOW_MILLIS,
+        wanted = wanted,
     )
-}
-
-private suspend fun downloadXmltv(url: String): String {
-    val path = url.substringBefore('#').substringBefore('?')
-    if (!path.endsWith(".gz", ignoreCase = true)) {
-        val text = httpGetTextWithHeaders(url, epgRequestHeaders)
-        if (!text.startsWith('\u001F')) return text
+    var total = 0L
+    liveTvDownloadGuide(url, epgRequestHeaders) { bytes, length ->
+        total += length
+        require(total <= LIVE_TV_EPG_MAX_XML_BYTES) { "Guide is too large" }
+        reader.read(bytes, length)
     }
-    val response = httpRequestRaw(
-        method = "GET",
-        url = url,
-        headers = epgRequestHeaders,
-        body = "",
-        maxResponseBodyBytes = LIVE_TV_EPG_MAX_DOWNLOAD_BYTES,
-    )
-    require(response.status in 200..299) { "Guide request failed with HTTP ${response.status}" }
-    val bytes = response.bodyBytes
-    val isGzip = bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
-    val xmlBytes = if (isGzip) liveTvGunzip(bytes, LIVE_TV_EPG_MAX_XML_BYTES) else bytes
-    return xmlBytes.decodeToString()
-}
-
-internal fun parseXmltvGuide(
-    xml: String,
-    windowStartMillis: Long,
-    windowEndMillis: Long,
-): LiveTvEpgGuide {
-    val keysByName = HashMap<String, LinkedHashSet<String>>()
-    val idKeysByName = HashMap<String, LinkedHashSet<String>>()
-    var index = 0
-    while (true) {
-        val start = xml.indexOf("<channel", index)
-        if (start < 0) break
-        if (!isXmlTagBoundary(xml.getOrNull(start + 8))) {
-            index = start + 8
-            continue
-        }
-        val tagEnd = xml.indexOf('>', start)
-        if (tagEnd < 0) break
-        val openTag = xml.substring(start, tagEnd)
-        val selfClosing = openTag.endsWith('/')
-        val close = if (selfClosing) tagEnd else xml.indexOf("</channel>", tagEnd).takeIf { it >= 0 } ?: break
-        index = close + 1
-        val id = readXmlAttribute(openTag, "id")?.let(::decodeXmlEntities)?.trim()?.takeIf(String::isNotBlank) ?: continue
-        val key = liveTvEpgKey(id)
-        if (!selfClosing) {
-            readXmlElementTexts(xml.substring(tagEnd + 1, close), "display-name").forEach { name ->
-                normalizeEpgChannelName(name).takeIf(String::isNotBlank)?.let { keysByName.getOrPut(it, ::LinkedHashSet) += key }
-            }
-        }
-        epgIdNameCandidates(id).forEach { candidate -> idKeysByName.getOrPut(candidate, ::LinkedHashSet) += key }
-    }
-
-    val programs = HashMap<String, MutableList<LiveTvEpgProgram>>()
-    index = 0
-    while (true) {
-        val start = xml.indexOf("<programme", index)
-        if (start < 0) break
-        if (!isXmlTagBoundary(xml.getOrNull(start + 10))) {
-            index = start + 10
-            continue
-        }
-        val tagEnd = xml.indexOf('>', start)
-        if (tagEnd < 0) break
-        val openTag = xml.substring(start, tagEnd)
-        val selfClosing = openTag.endsWith('/')
-        val close = if (selfClosing) tagEnd else xml.indexOf("</programme>", tagEnd).takeIf { it >= 0 } ?: break
-        index = close + 1
-        if (selfClosing) continue
-        val channel = readXmlAttribute(openTag, "channel")?.let(::decodeXmlEntities)?.trim()?.takeIf(String::isNotBlank) ?: continue
-        val startMillis = readXmlAttribute(openTag, "start")?.let(::parseXmltvTime) ?: continue
-        val stopMillis = readXmlAttribute(openTag, "stop")?.let(::parseXmltvTime)
-        if (startMillis > windowEndMillis) continue
-        if (stopMillis != null && stopMillis < windowStartMillis) continue
-        val body = xml.substring(tagEnd + 1, close)
-        val title = readXmlElementTexts(body, "title", limit = 1).firstOrNull() ?: continue
-        programs.getOrPut(liveTvEpgKey(channel)) { mutableListOf() } += LiveTvEpgProgram(
-            title = title,
-            startMillis = startMillis,
-            endMillis = stopMillis ?: -1L,
-            description = readXmlElementTexts(body, "desc", limit = 1).firstOrNull(),
-            category = readXmlElementTexts(body, "category", limit = 1).firstOrNull(),
-        )
-    }
-
-    val finalized = programs
-        .mapValues { (_, list) -> finalizeEpgPrograms(list, windowStartMillis) }
-        .filterValues { it.isNotEmpty() }
-    idKeysByName.forEach { (name, keys) -> keysByName.getOrPut(name, ::LinkedHashSet) += keys }
-    return LiveTvEpgGuide(
-        programsByEpgKey = finalized,
-        epgKeysByName = keysByName.mapValues { (_, keys) -> keys.filter { it in finalized } }.filterValues { it.isNotEmpty() },
-    )
+    return reader.finish()
 }
 
 internal fun finalizeEpgPrograms(
@@ -244,7 +164,7 @@ private val epgQualityTokens = setOf(
     "2160p", "1080p", "1080i", "720p", "576p", "480p", "50fps", "60fps", "backup", "raw",
 )
 
-private fun epgIdNameCandidates(id: String): List<String> {
+internal fun epgIdNameCandidates(id: String): List<String> {
     val trimmed = id.trim().substringBefore('@')
     val suffix = trimmed.substringAfterLast('.', missingDelimiterValue = "")
     val withoutCountry = if (suffix.length in 2..3 && suffix.all(Char::isLetter)) {
@@ -291,10 +211,10 @@ private fun epgDaysFromCivil(year: Int, month: Int, day: Int): Long {
     return era.toLong() * 146_097L + dayOfEra - 719_468L
 }
 
-private fun isXmlTagBoundary(char: Char?): Boolean =
+internal fun isXmlTagBoundary(char: Char?): Boolean =
     char == null || char == '>' || char == '/' || char.isWhitespace()
 
-private fun readXmlAttribute(tag: String, name: String): String? {
+internal fun readXmlAttribute(tag: String, name: String): String? {
     var from = 0
     while (true) {
         val index = tag.indexOf(name, from)
@@ -323,7 +243,7 @@ private fun readXmlAttribute(tag: String, name: String): String? {
     }
 }
 
-private fun readXmlElementTexts(
+internal fun readXmlElementTexts(
     body: String,
     name: String,
     limit: Int = Int.MAX_VALUE,

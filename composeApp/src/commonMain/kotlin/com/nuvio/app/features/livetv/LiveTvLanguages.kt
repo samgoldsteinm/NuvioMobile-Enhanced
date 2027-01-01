@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** Selects the channels whose language is not known. */
+/** Selects the channels whose language, or region, is not known. */
 internal const val LIVE_TV_LANGUAGE_UNKNOWN = "?"
 
 /** Ends a saved choice that leaves out the channels whose language is not known: "eng-". */
@@ -108,6 +108,8 @@ private val bracketed = Regex("[(\\[]([^)\\]]+)[)\\]]")
 private val usStation = Regex("\\b(?:abc|cbs|nbc|fox|pbs|cw|mynetworktv)\\b.*\\b[kw][a-z]{2,3}\\b", RegexOption.IGNORE_CASE)
 private val languagePrefix = Regex("^[^\\p{L}\\p{N}]*(\\p{L}{2,5})(?:\\s*[:|\\])]|\\s+[-\u2013]\\s|\\s*[\u2605\u25CF\u258E\u2503])")
 
+internal fun isUsStation(name: String): Boolean = usStation.containsMatchIn(name)
+
 internal fun liveTvLanguageLabel(code: String): String = languageLabels[code] ?: code.uppercase()
 
 /** The languages of a channel as three letter codes, from the labels its playlist gives it. */
@@ -129,7 +131,7 @@ internal fun guessLiveTvLanguages(
         ?: groupLanguage(group.orEmpty())
         ?: country?.split(',', ';')?.firstNotNullOfOrNull { languageByCountry[it.trim().lowercase()] }
         ?: scriptLanguage(name)
-        ?: "eng".takeIf { usStation.containsMatchIn(name) }
+        ?: "eng".takeIf { isUsStation(name) }
         ?: liveTvCountryOfEpgId(epgId)?.let(languageByCountry::get)
     return listOfNotNull(code)
 }
@@ -138,7 +140,10 @@ internal fun guessLiveTvLanguages(
 internal fun isLiveTvLanguageLabel(value: String): Boolean = languageByTag.containsKey(value) || languageByWord.containsKey(value)
 
 internal fun LiveTvChannel.withGuessedLanguages(): LiveTvChannel =
-    copy(languages = guessLiveTvLanguages(name = name, group = group, epgId = epgId))
+    copy(
+        languages = guessLiveTvLanguages(name = name, group = group, epgId = epgId),
+        region = guessLiveTvRegion(name = name, group = group, epgId = epgId),
+    )
 
 private fun languageCode(value: String): String? = when {
     value in languageLabels -> value
@@ -259,26 +264,3 @@ internal suspend fun loadPublicLiveTvLanguages(channels: List<LiveTvChannel>): L
     }
 
 /** Most common first. Channels without a known language come last, under [LIVE_TV_LANGUAGE_UNKNOWN]. */
-internal fun liveTvLanguageOptions(channels: List<LiveTvChannel>, unknownLabel: String): List<LiveTvLanguageOption> {
-    val known = channels.flatMap { it.languages.distinct() }
-        .groupingBy { it }
-        .eachCount()
-        .map { (code, count) -> LiveTvLanguageOption(code, liveTvLanguageLabel(code), count) }
-        .sortedWith(compareByDescending<LiveTvLanguageOption> { it.channelCount }.thenBy { it.label })
-    val unknown = channels.count { it.languages.isEmpty() }
-    return if (unknown == 0 || known.isEmpty()) known else known + LiveTvLanguageOption(LIVE_TV_LANGUAGE_UNKNOWN, unknownLabel, unknown)
-}
-
-/** [language] is a [LiveTvLanguageChoice.saved]. An empty one, or one no channel has, shows every channel. */
-internal fun List<LiveTvChannel>.inLiveTvLanguage(language: String): List<LiveTvChannel> {
-    val (code, withUnknown) = liveTvLanguageChoice(language)
-    if (code.isEmpty()) return this
-    val matches = filter { channel ->
-        if (code == LIVE_TV_LANGUAGE_UNKNOWN) channel.languages.isEmpty() else code in channel.languages
-    }
-    return when {
-        matches.isEmpty() -> this
-        withUnknown && code != LIVE_TV_LANGUAGE_UNKNOWN -> filter { it.languages.isEmpty() || code in it.languages }
-        else -> matches
-    }
-}

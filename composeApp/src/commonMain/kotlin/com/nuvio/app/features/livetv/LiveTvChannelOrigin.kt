@@ -51,7 +51,7 @@ private val countryCodes: Set<String> by lazy {
 }
 
 /** Prefixes that lists use for a language or a region rather than the country with that code. */
-private val ambiguousPrefixes = setOf("ar", "la")
+private val ambiguousPrefixes = setOf("ar", "la", "sd")
 private val countryPrefix = Regex("^[^\\p{L}\\p{N}]*([a-z]{2,3})\\s*[:|\\])]")
 private val bracketed = Regex("[(\\[]([^)\\]]+)[)\\]]")
 
@@ -82,9 +82,93 @@ private fun feedCountry(feed: String): String? = when (feed) {
 internal fun liveTvChannelCountry(name: String, epgId: String?): String? {
     liveTvCountryOfEpgId(epgId)?.let { return it }
     val lower = name.lowercase()
-    countryPrefix.find(lower)?.groupValues?.get(1)
+    countryPrefix.find(lower)
+        // "(gt) MSG" is a mark some lists put before channels, not Guatemala.
+        ?.takeUnless { it.value.trim() == "(gt)" }
+        ?.groupValues?.get(1)
         ?.takeIf { it !in ambiguousPrefixes }
         ?.let { countryCode(it) ?: countryCodeByName[it] }
         ?.let { return it }
     return bracketed.findAll(lower).firstNotNullOfOrNull { countryCodeByName[it.groupValues[1].trim()] }
+}
+
+private const val LATIN_AMERICA = "latam"
+private val countryCodeByLongCode = mapOf(
+    "usa" to "us", "gbr" to "gb", "can" to "ca", "aus" to "au", "nzl" to "nz", "irl" to "ie", "mex" to "mx", "fra" to "fr", "deu" to "de",
+    "ger" to "de", "esp" to "es", "ita" to "it", "bra" to "br", "ind" to "in", "pak" to "pk", "tur" to "tr", "nld" to "nl", "pol" to "pl",
+)
+private val countryCodeByOtherName = mapOf(
+    "america" to "us", "american" to "us", "british" to "gb", "britain" to "gb", "england" to "gb", "scotland" to "gb", "canadian" to "ca",
+    "australian" to "au", "irish" to "ie", "mexican" to "mx", "indian" to "in", "pakistani" to "pk", "german" to "de", "italian" to "it",
+    "brazilian" to "br", "brasil" to "br", "deutschland" to "de", "espana" to "es", "uae" to "ae", "korea" to "kr", "hong kong" to "hk",
+    "palestine" to "ps", "czech" to "cz", "bosnia" to "ba", "latin america" to LATIN_AMERICA, "latin american" to LATIN_AMERICA, "latam" to LATIN_AMERICA,
+)
+/** Also a state, or part of the name of one. */
+private val notOnlyCountries = setOf("georgia", "jersey", "new jersey", "new mexico", "chad")
+private val groupPrefix = Regex("^[^\\p{L}\\p{N}]*([a-z]{2,3})(?:\\s*[:|\\])]|\\s+[-\u2013]\\s|\\s*[\u2605\u25CF\u258E\u2503])")
+private val countryTail = Regex("\\b(USA|US|UK)(?:\\s+(?:UHD|FHD|HD|SD|4K|HEVC))*\\s*$")
+private val notWord = Regex("[^\\p{L}\\p{N}]+")
+
+/** Where a channel is from, from what its playlist or add-on says: a two letter code, or null. A language alone is no answer. */
+internal fun guessLiveTvRegion(name: String, group: String?, epgId: String?, country: String? = null): String? =
+    country?.split(',', ';', '/')?.firstNotNullOfOrNull { regionCode(it.trim().lowercase()) }
+        ?: liveTvChannelCountry(name, epgId)
+        ?: prefixRegion(name)
+        ?: countryTail.find(name)?.groupValues?.get(1)?.lowercase()?.let(::regionCode)
+        ?: group?.let(::groupRegion)
+        ?: "us".takeIf { isUsStation(name) }
+
+private fun regionCode(value: String): String? =
+    countryCode(value) ?: countryCodeByLongCode[value] ?: countryCodeByName[value] ?: countryCodeByOtherName[value]
+
+/** "US ★ ESPN", "CAN: TSN" or "UK - News". */
+private fun prefixRegion(value: String): String? =
+    groupPrefix.find(value.lowercase())
+        ?.takeUnless { it.value.trim() == "(gt)" }
+        ?.groupValues?.get(1)
+        ?.takeIf { it !in ambiguousPrefixes }
+        ?.let { countryCode(it) ?: countryCodeByLongCode[it] }
+
+/** "UK | Sports", "US Locals", "United Kingdom News" or "CA". */
+private fun groupRegion(group: String): String? {
+    val lower = group.trim().lowercase()
+    prefixRegion(group)?.let { return it }
+    if (lower !in ambiguousPrefixes) (countryCode(lower) ?: countryCodeByLongCode[lower])?.let { return it }
+    val words = group.split(notWord).filter(String::isNotEmpty)
+    var index = 0
+    while (index < words.size) {
+        // "us" and "uk" are only countries in capitals: "Watch with us".
+        when (words[index]) {
+            "US", "USA" -> return "us"
+            "UK" -> return "gb"
+        }
+        var length = minOf(3, words.size - index)
+        while (length > 0) {
+            val phrase = words.subList(index, index + length).joinToString(" ").lowercase()
+            if (phrase in notOnlyCountries) break
+            (countryCodeByName[phrase] ?: countryCodeByOtherName[phrase])?.let { return it }
+            length--
+        }
+        index += maxOf(length, 1)
+    }
+    return null
+}
+
+private val smallWords = setOf("and", "of", "the")
+
+internal fun liveTvRegionLabel(code: String): String = when (code) {
+    LATIN_AMERICA -> "Latin America"
+    "hk" -> "Hong Kong"
+    "mo" -> "Macao"
+    else -> countryNameByCode[code]?.split(' ')?.joinToString(" ") { word ->
+        when {
+            word in smallWords -> word
+            '.' in word && word != "st." -> word.uppercase()
+            else -> word.replaceFirstChar(Char::uppercase)
+        }
+    } ?: code.uppercase()
+}
+
+private val countryNameByCode: Map<String, String> by lazy {
+    COUNTRY_TABLE.split('|').associate { it.substringBefore('=') to it.substringAfter('=') }
 }

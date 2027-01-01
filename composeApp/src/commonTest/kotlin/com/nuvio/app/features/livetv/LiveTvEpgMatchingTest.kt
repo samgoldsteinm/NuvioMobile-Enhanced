@@ -81,18 +81,17 @@ class LiveTvEpgMatchingTest {
         matchEpgToChannels(channels.toList(), listOf(guide)).mapValues { (_, programs) -> programs.single().title }
 
     /** Every program is titled after its guide channel. */
-    private fun guide(vararg channels: Pair<String, String>): LiveTvEpgGuide = parseXmltvGuide(
-        xml = buildString {
+    private fun guide(vararg channels: Pair<String, String>): LiveTvEpgGuide {
+        val xml = buildString {
             append("<tv>")
             channels.forEach { (id, name) -> append("<channel id=\"$id\"><display-name>$name</display-name></channel>") }
             channels.forEach { (id, _) ->
                 append("<programme start=\"20261231100000 +0000\" stop=\"20261231110000 +0000\" channel=\"$id\"><title>$id</title></programme>")
             }
             append("</tv>")
-        },
-        windowStartMillis = 0L,
-        windowEndMillis = Long.MAX_VALUE,
-    )
+        }
+        return LiveTvXmltvReader(windowStartMillis = 0L, windowEndMillis = Long.MAX_VALUE).apply { read(xml.encodeToByteArray()) }.finish()
+    }
 
     private fun channel(name: String, epgId: String? = null) =
         LiveTvChannel(id = name, name = name, streamUrl = "http://localhost/$name", epgId = epgId)

@@ -54,7 +54,7 @@ private const val MAX_PAGES = 300
 private const val MAX_GENRES = 40
 
 /** Bumped when channels are read differently, so saved ones are loaded again. */
-private const val ADDON_CHANNELS_FORMAT = 3
+private const val ADDON_CHANNELS_FORMAT = 4
 
 private val addonChannelsJson = Json { ignoreUnknownKeys = true }
 
@@ -153,6 +153,7 @@ internal fun parseLiveTvAddonChannels(payload: String, catalog: LiveTvAddonCatal
         val key = "${catalog.manifestUrl.hashCode().toUInt().toString(16)}:$type:$id".lineSequence().joinToString(" ")
         val genres = item.texts("genres") + item.texts("genre")
         val epgId = (item.text("tvgId") ?: item.text("epgId")) ?: id.substringAfterLast(':').takeIf(guideId::matches)
+        val labels = (listOf(catalog.addonName, catalog.catalogName) + genres).joinToString(" ")
         LiveTvChannel(
             id = "addon:$key",
             name = name,
@@ -165,11 +166,12 @@ internal fun parseLiveTvAddonChannels(payload: String, catalog: LiveTvAddonCatal
             epgId = epgId,
             languages = guessLiveTvLanguages(
                 name = name,
-                group = (listOf(catalog.addonName, catalog.catalogName) + genres).joinToString(" "),
+                group = labels,
                 epgId = epgId,
                 language = item.text("language"),
                 country = item.text("country"),
             ),
+            region = guessLiveTvRegion(name = name, group = labels, epgId = epgId, country = item.text("country")),
             addon = LiveTvAddonVideo(
                 manifestUrl = catalog.manifestUrl,
                 addonName = catalog.addonName,
@@ -259,6 +261,7 @@ internal data class LiveTvCachedAddonChannel(
     val group: String? = null,
     val epgId: String? = null,
     val languages: List<String> = emptyList(),
+    val region: String? = null,
     val addon: LiveTvAddonVideo,
 )
 
@@ -278,7 +281,7 @@ internal object LiveTvAddonChannelStore {
 }
 
 internal fun LiveTvChannel.toCachedAddonChannel(): LiveTvCachedAddonChannel? = addon?.let {
-    LiveTvCachedAddonChannel(id, name, streamUrl, logoUrl, group, epgId, languages, it)
+    LiveTvCachedAddonChannel(id, name, streamUrl, logoUrl, group, epgId, languages, region, it)
 }
 
 internal fun LiveTvCachedAddonChannel.toChannel(): LiveTvChannel = LiveTvChannel(
@@ -291,5 +294,6 @@ internal fun LiveTvCachedAddonChannel.toChannel(): LiveTvChannel = LiveTvChannel
     playlistName = addon.addonName,
     epgId = epgId,
     languages = languages,
+    region = region,
     addon = addon,
 )

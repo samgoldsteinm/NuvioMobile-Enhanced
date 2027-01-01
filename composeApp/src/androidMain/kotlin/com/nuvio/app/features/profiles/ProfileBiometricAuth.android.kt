@@ -34,6 +34,9 @@ private val LegacyBiometricCleanupScope =
 actual object ProfileBiometricAuth {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val KEY_PREFIX = "nuvio_primary_profile_biometric_"
+
+    /** Marks a profile that is unlocked with a sensor Android does not trust with keys, such as the camera of most phones. */
+    private const val WEAK_KEY_PREFIX = "nuvio_profile_biometric_weak_"
     private const val LEGACY_ALIAS = "nuvio_primary_profile_biometric_1"
     private val sentinel = "nuvio-profile-biometric".encodeToByteArray()
 
@@ -54,17 +57,20 @@ actual object ProfileBiometricAuth {
         val host = activity() ?: return false
         val keyguard = host.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard != null && !keyguard.isDeviceSecure) return false
-        return BiometricManager.from(host).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+        return canUse(host, BiometricManager.Authenticators.BIOMETRIC_WEAK)
     }
 
+    private fun canUse(context: Context, authenticators: Int): Boolean =
+        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+
     actual suspend fun isConfigured(profileIndex: Int, userId: String): Boolean {
-        if (profileIndex != 1 || userId.isBlank()) return false
+        if (userId.isBlank()) return false
 
         return withContext(Dispatchers.IO) {
             try {
                 val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-                val key = keyStore.getKey(alias(profileIndex, userId), null) ?: return@withContext false
+                val key = keyStore.getKey(alias(profileIndex, userId), null)
+                    ?: return@withContext keyStore.containsAlias(weakAlias(profileIndex, userId))
 
                 try {
                     // A valid per-use biometric key is expected to reject an unauthenticated
@@ -90,7 +96,8 @@ actual object ProfileBiometricAuth {
     }
 
     actual suspend fun enable(profileIndex: Int, userId: String): ProfileBiometricResult {
-        if (profileIndex != 1 || userId.isBlank() || !isAvailable()) {
+        val host = activity()
+        if (host == null || userId.isBlank() || !isAvailable()) {
             return ProfileBiometricResult.Unavailable
         }
 
@@ -101,9 +108,10 @@ actual object ProfileBiometricAuth {
         }
         if (!deleted) return ProfileBiometricResult.Failed
 
+        val isStrong = canUse(host, BiometricManager.Authenticators.BIOMETRIC_STRONG)
         return try {
             withContext(Dispatchers.IO) {
-                generateKey(profileIndex, userId)
+                if (isStrong) generateKey(profileIndex, userId) else generateWeakKey(profileIndex, userId)
             }
             val result = authenticateInternal(profileIndex, userId, setup = true)
             if (result != ProfileBiometricResult.Success) {
@@ -131,7 +139,7 @@ actual object ProfileBiometricAuth {
     }
 
     actual suspend fun authenticate(profileIndex: Int, userId: String): ProfileBiometricResult {
-        if (profileIndex != 1 || userId.isBlank()) return ProfileBiometricResult.Unavailable
+        if (userId.isBlank()) return ProfileBiometricResult.Unavailable
         if (!isConfigured(profileIndex, userId)) return ProfileBiometricResult.NotConfigured
 
         return try {
@@ -149,8 +157,6 @@ actual object ProfileBiometricAuth {
     }
 
     actual fun disable(profileIndex: Int, userId: String): Boolean {
-        if (profileIndex != 1) return true
-
         // The legacy alias is global, not account-scoped, so it can be removed even
         // when the current account ID is unavailable. Never guess an account alias.
         deleteLegacyKey()
@@ -168,18 +174,16 @@ actual object ProfileBiometricAuth {
         setup: Boolean,
     ): ProfileBiometricResult {
         val host = activity() ?: return ProfileBiometricResult.Unavailable
-        val biometricManager = BiometricManager.from(host)
-        if (
-            biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
-                BiometricManager.BIOMETRIC_SUCCESS
-        ) {
-            return ProfileBiometricResult.Unavailable
+        val isWeak = withContext(Dispatchers.IO) { isWeak(profileIndex, userId) }
+        val authenticators = if (isWeak) {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
         }
+        if (!canUse(host, authenticators)) return ProfileBiometricResult.Unavailable
 
-        val cipher = withContext(Dispatchers.IO) {
-            createCipher(profileIndex, userId)
-        }
-        val cryptoObject = BiometricPrompt.CryptoObject(cipher)
+        // A weak sensor cannot unlock a key, so there only the answer of the system counts.
+        val cipher = if (isWeak) null else withContext(Dispatchers.IO) { createCipher(profileIndex, userId) }
         val promptTitle = getString(
             if (setup) {
                 Res.string.profile_biometric_prompt_setup_title
@@ -211,6 +215,10 @@ actual object ProfileBiometricAuth {
                     override fun onAuthenticationSucceeded(
                         result: BiometricPrompt.AuthenticationResult,
                     ) {
+                        if (cipher == null) {
+                            if (continuation.isActive) continuation.resume(ProfileBiometricResult.Success)
+                            return
+                        }
                         val authenticatedCipher = result.cryptoObject?.cipher
                         if (authenticatedCipher == null || authenticatedCipher !== cipher) {
                             if (continuation.isActive) continuation.resume(ProfileBiometricResult.Failed)
@@ -264,13 +272,13 @@ actual object ProfileBiometricAuth {
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(promptTitle)
                 .setSubtitle(promptSubtitle)
-                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setAllowedAuthenticators(authenticators)
                 .setNegativeButtonText(negativeButtonText)
                 .setConfirmationRequired(false)
                 .build()
 
             continuation.invokeOnCancellation { prompt.cancelAuthentication() }
-            prompt.authenticate(promptInfo, cryptoObject)
+            if (cipher == null) prompt.authenticate(promptInfo) else prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
         }
 
         if (result == ProfileBiometricResult.Invalidated) {
@@ -322,6 +330,22 @@ actual object ProfileBiometricAuth {
         generator.generateKey()
     }
 
+    private fun generateWeakKey(profileIndex: Int, userId: String) {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(weakAlias(profileIndex, userId), KeyProperties.PURPOSE_ENCRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        generator.generateKey()
+    }
+
+    private fun isWeak(profileIndex: Int, userId: String): Boolean =
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.run {
+            !containsAlias(alias(profileIndex, userId)) && containsAlias(weakAlias(profileIndex, userId))
+        }
+
     private fun createCipher(profileIndex: Int, userId: String): Cipher {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         val key = keyStore.getKey(alias(profileIndex, userId), null)
@@ -333,8 +357,9 @@ actual object ProfileBiometricAuth {
 
     private fun keyExists(profileIndex: Int, userId: String): Boolean =
         runCatching {
-            KeyStore.getInstance(KEYSTORE).apply { load(null) }
-                .containsAlias(alias(profileIndex, userId))
+            KeyStore.getInstance(KEYSTORE).apply { load(null) }.run {
+                containsAlias(alias(profileIndex, userId)) || containsAlias(weakAlias(profileIndex, userId))
+            }
         }.getOrDefault(true)
 
     private fun deleteKey(profileIndex: Int, userId: String) {
@@ -342,9 +367,7 @@ actual object ProfileBiometricAuth {
         runCatching {
             KeyStore.getInstance(KEYSTORE).apply {
                 load(null)
-                if (containsAlias(alias(profileIndex, userId))) {
-                    deleteEntry(alias(profileIndex, userId))
-                }
+                listOf(alias(profileIndex, userId), weakAlias(profileIndex, userId)).forEach { if (containsAlias(it)) deleteEntry(it) }
             }
         }
     }
@@ -368,4 +391,7 @@ actual object ProfileBiometricAuth {
         KEY_PREFIX + ProfilePinCrypto.sha256Hex(
             "primary-profile-biometric:$profileIndex:$userId",
         )
+
+    private fun weakAlias(profileIndex: Int, userId: String): String =
+        WEAK_KEY_PREFIX + ProfilePinCrypto.sha256Hex("profile-biometric-weak:$profileIndex:$userId")
 }

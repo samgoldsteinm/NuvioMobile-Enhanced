@@ -77,7 +77,7 @@ internal object LocalAccountDataCleaner {
         if (!cleanupUserId.isNullOrBlank()) {
             val biometricRemoved = try {
                 withContext(Dispatchers.IO) {
-                    ProfileBiometricAuth.disable(1, cleanupUserId)
+                    (1..MAX_PROFILES).map { ProfileBiometricAuth.disable(it, cleanupUserId) }.all { it }
                 }
             } catch (error: CancellationException) {
                 throw error

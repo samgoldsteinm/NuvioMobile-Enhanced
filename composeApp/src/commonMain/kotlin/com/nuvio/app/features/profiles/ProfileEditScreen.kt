@@ -105,9 +105,9 @@ fun ProfileEditScreen(
     LaunchedEffect(currentProfile?.profileIndex, currentProfile?.userId) {
         val profile = currentProfile
         biometricConfigured = when {
-            profile == null || profile.profileIndex != 1 || profile.userId.isBlank() -> false
+            profile == null || profile.userId.isBlank() -> false
             else -> try {
-                ProfileBiometricAuth.isConfigured(1, profile.userId)
+                ProfileBiometricAuth.isConfigured(profile.profileIndex, profile.userId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -371,7 +371,7 @@ fun ProfileEditScreen(
                     } catch (_: Exception) {
                         false
                     }
-                    currentProfile?.profileIndex == 1 && (platformAvailable || biometricConfigured)
+                    currentProfile != null && (platformAvailable || biometricConfigured)
                 }
 
                 NuvioSurfaceCard {
@@ -402,7 +402,7 @@ fun ProfileEditScreen(
                             )
                         }
 
-                        if (currentProfile?.profileIndex == 1) {
+                        if (currentProfile != null) {
                             ProfileOptionRow(
                                 title = stringResource(Res.string.profile_biometric_unlock),
                                 description = when {
@@ -520,7 +520,7 @@ fun ProfileEditScreen(
         onDismiss = { showDeleteConfirm = false },
     )
 
-    if (showBiometricEnablePin && currentProfile?.profileIndex == 1) {
+    if (showBiometricEnablePin && currentProfile != null) {
         PinEntryDialog(
             profileName = stringResource(Res.string.profile_enable_biometric_for, currentProfile.name),
             onVerify = { pin -> ProfileRepository.verifyPin(currentProfile.profileIndex, pin) },
@@ -528,7 +528,7 @@ fun ProfileEditScreen(
                 showBiometricEnablePin = false
                 scope.launch {
                     val result = try {
-                        ProfileBiometricAuth.enable(1, currentProfile.userId)
+                        ProfileBiometricAuth.enable(currentProfile.profileIndex, currentProfile.userId)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -547,7 +547,7 @@ fun ProfileEditScreen(
         )
     }
 
-    if (showBiometricDisablePin && currentProfile?.profileIndex == 1) {
+    if (showBiometricDisablePin && currentProfile != null) {
         PinEntryDialog(
             profileName = stringResource(Res.string.profile_disable_biometric_for, currentProfile.name),
             onVerify = { pin -> ProfileRepository.verifyPin(currentProfile.profileIndex, pin) },
@@ -556,7 +556,7 @@ fun ProfileEditScreen(
                 scope.launch {
                     val removed = try {
                         withContext(Dispatchers.IO) {
-                            ProfileBiometricAuth.disable(1, currentProfile.userId)
+                            ProfileBiometricAuth.disable(currentProfile.profileIndex, currentProfile.userId)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -624,19 +624,17 @@ fun ProfileEditScreen(
             },
             onVerified = {
                 showPinClear = false
-                if (currentProfile.profileIndex == 1) {
-                    scope.launch {
-                        biometricConfigured = try {
-                            if (currentProfile.userId.isBlank()) {
-                                true
-                            } else {
-                                ProfileBiometricAuth.isConfigured(1, currentProfile.userId)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
+                scope.launch {
+                    biometricConfigured = try {
+                        if (currentProfile.userId.isBlank()) {
                             true
+                        } else {
+                            ProfileBiometricAuth.isConfigured(currentProfile.profileIndex, currentProfile.userId)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        true
                     }
                 }
             },

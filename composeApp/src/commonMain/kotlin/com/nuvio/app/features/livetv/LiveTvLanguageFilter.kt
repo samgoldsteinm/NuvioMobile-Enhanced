@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioInputField
@@ -50,23 +52,72 @@ import nuvio.composeapp.generated.resources.live_tv_language_include_unknown
 import nuvio.composeapp.generated.resources.live_tv_language_no_matches
 import nuvio.composeapp.generated.resources.live_tv_language_search_placeholder
 import nuvio.composeapp.generated.resources.live_tv_language_title
+import nuvio.composeapp.generated.resources.live_tv_region_all
+import nuvio.composeapp.generated.resources.live_tv_region_include_unknown
+import nuvio.composeapp.generated.resources.live_tv_region_no_matches
+import nuvio.composeapp.generated.resources.live_tv_region_search_placeholder
+import nuvio.composeapp.generated.resources.live_tv_region_title
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
+private class LiveTvChoiceTexts(
+    val icon: ImageVector,
+    val title: StringResource,
+    val all: StringResource,
+    val includeUnknown: StringResource,
+    val searchPlaceholder: StringResource,
+    val noMatches: StringResource,
+)
+
 /** Opens the list of languages. The choice applies to every channel list and to the guide. */
+@Composable
+internal fun LiveTvLanguageChip(options: List<LiveTvLanguageOption>, selected: String, onSelected: (String) -> Unit) =
+    LiveTvChoiceChip(
+        options,
+        selected,
+        onSelected,
+        LiveTvChoiceTexts(
+            icon = Icons.Rounded.Language,
+            title = Res.string.live_tv_language_title,
+            all = Res.string.live_tv_language_all,
+            includeUnknown = Res.string.live_tv_language_include_unknown,
+            searchPlaceholder = Res.string.live_tv_language_search_placeholder,
+            noMatches = Res.string.live_tv_language_no_matches,
+        ),
+    )
+
+/** The same for regions. Works together with the language. */
+@Composable
+internal fun LiveTvRegionChip(options: List<LiveTvLanguageOption>, selected: String, onSelected: (String) -> Unit) =
+    LiveTvChoiceChip(
+        options,
+        selected,
+        onSelected,
+        LiveTvChoiceTexts(
+            icon = Icons.Rounded.LocationOn,
+            title = Res.string.live_tv_region_title,
+            all = Res.string.live_tv_region_all,
+            includeUnknown = Res.string.live_tv_region_include_unknown,
+            searchPlaceholder = Res.string.live_tv_region_search_placeholder,
+            noMatches = Res.string.live_tv_region_no_matches,
+        ),
+    )
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LiveTvLanguageChip(
-    languages: List<LiveTvLanguageOption>,
-    selectedLanguage: String,
-    onLanguageSelected: (String) -> Unit,
+private fun LiveTvChoiceChip(
+    options: List<LiveTvLanguageOption>,
+    saved: String,
+    onSelected: (String) -> Unit,
+    texts: LiveTvChoiceTexts,
 ) {
     val tokens = MaterialTheme.nuvio
     var isSheetVisible by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
-    val choice = liveTvLanguageChoice(selectedLanguage)
-    val selected = languages.firstOrNull { it.code == choice.code }
-    val unknown = languages.firstOrNull { it.code == LIVE_TV_LANGUAGE_UNKNOWN }
+    val choice = liveTvLanguageChoice(saved)
+    val selected = options.firstOrNull { it.code == choice.code }
+    val unknown = options.firstOrNull { it.code == LIVE_TV_LANGUAGE_UNKNOWN }
     val shape = tokens.shapes.chip
     val tint = if (selected != null) tokens.colors.accent else tokens.colors.textMuted
 
@@ -85,14 +136,14 @@ internal fun LiveTvLanguageChip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Language,
+            imageVector = texts.icon,
             contentDescription = null,
             modifier = Modifier.size(NuvioTokens.Icon.sm),
             tint = tint,
         )
         Text(
             text = when {
-                selected == null -> stringResource(Res.string.live_tv_language_all)
+                selected == null -> stringResource(texts.all)
                 choice.withUnknown && unknown != null && selected != unknown ->
                     stringResource(Res.string.live_tv_language_and_unknown, selected.label)
                 else -> selected.label
@@ -118,13 +169,13 @@ internal fun LiveTvLanguageChip(
     }
 
     fun select(code: String) {
-        onLanguageSelected(choice.copy(code = code).saved)
+        onSelected(choice.copy(code = code).saved)
         close()
     }
 
     var query by remember { mutableStateOf("") }
-    val matches = remember(languages, query) {
-        languages.filter { it.label.contains(query.trim(), ignoreCase = true) }
+    val matches = remember(options, query) {
+        options.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
     NuvioModalBottomSheet(
         scrollContent = false,
@@ -141,7 +192,7 @@ internal fun LiveTvLanguageChip(
         ) {
             item(key = "title") {
                 Text(
-                    text = stringResource(Res.string.live_tv_language_title),
+                    text = stringResource(texts.title),
                     modifier = Modifier.padding(
                         horizontal = tokens.spacing.screenHorizontal,
                         vertical = NuvioTokens.Space.s14,
@@ -156,7 +207,7 @@ internal fun LiveTvLanguageChip(
                 NuvioInputField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = stringResource(Res.string.live_tv_language_search_placeholder),
+                    placeholder = stringResource(texts.searchPlaceholder),
                     modifier = Modifier.padding(
                         horizontal = tokens.spacing.screenHorizontal,
                         vertical = NuvioTokens.Space.s12,
@@ -167,8 +218,8 @@ internal fun LiveTvLanguageChip(
             if (query.isBlank()) {
                 item(key = "all") {
                     LiveTvFilterSheetRow(
-                        title = stringResource(Res.string.live_tv_language_all),
-                        icon = Icons.Rounded.Language,
+                        title = stringResource(texts.all),
+                        icon = texts.icon,
                         selected = selected == null,
                         onClick = { select("") },
                     )
@@ -177,9 +228,9 @@ internal fun LiveTvLanguageChip(
                 if (unknown != null) {
                     item(key = "with-unknown") {
                         LiveTvFilterSheetSwitchRow(
-                            title = stringResource(Res.string.live_tv_language_include_unknown, unknown.channelCount),
+                            title = stringResource(texts.includeUnknown, unknown.channelCount),
                             checked = choice.withUnknown,
-                            onCheckedChange = { onLanguageSelected(choice.copy(withUnknown = it).saved) },
+                            onCheckedChange = { onSelected(choice.copy(withUnknown = it).saved) },
                         )
                         LiveTvFilterSheetDivider()
                     }
@@ -187,7 +238,7 @@ internal fun LiveTvLanguageChip(
             } else if (matches.isEmpty()) {
                 item(key = "none") {
                     Text(
-                        text = stringResource(Res.string.live_tv_language_no_matches),
+                        text = stringResource(texts.noMatches),
                         modifier = Modifier.padding(
                             horizontal = tokens.spacing.screenHorizontal,
                             vertical = NuvioTokens.Space.s14,
@@ -197,13 +248,13 @@ internal fun LiveTvLanguageChip(
                     )
                 }
             }
-            items(items = matches, key = { "language:${it.code}" }) { language ->
+            items(items = matches, key = { "choice:${it.code}" }) { option ->
                 LiveTvFilterSheetRow(
-                    title = "${language.label} (${language.channelCount})",
-                    selected = language.code == choice.code,
-                    onClick = { select(language.code) },
+                    title = "${option.label} (${option.channelCount})",
+                    selected = option.code == choice.code,
+                    onClick = { select(option.code) },
                 )
-                if (language != matches.last()) LiveTvFilterSheetDivider()
+                if (option != matches.last()) LiveTvFilterSheetDivider()
             }
         }
     }

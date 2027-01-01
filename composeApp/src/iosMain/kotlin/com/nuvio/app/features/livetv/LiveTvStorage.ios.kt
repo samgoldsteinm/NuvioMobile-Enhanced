@@ -12,6 +12,7 @@ actual object LiveTvStorage {
     private const val recentChannelIdsBlobKey = "recent_channel_ids"
     private const val channelViewModeKey = "channel_view_mode"
     private const val channelLanguageKey = "channel_language"
+    private const val channelRegionKey = "channel_region"
     private const val navigationEnabledKey = "navigation_enabled"
     private const val stalkerSettingsKey = "stalker_settings"
     private const val xtreamSettingsKey = "xtream_settings"
@@ -86,6 +87,13 @@ actual object LiveTvStorage {
 
     actual fun saveChannelLanguage(language: String) {
         NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(channelLanguageKey))
+    }
+
+    actual fun loadChannelRegion(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(channelRegionKey))
+
+    actual fun saveChannelRegion(region: String) {
+        NSUserDefaults.standardUserDefaults.setObject(region, forKey = ProfileScopedKey.of(channelRegionKey))
     }
 
     actual fun loadHiddenChannelGroupsBlob(): String? =
