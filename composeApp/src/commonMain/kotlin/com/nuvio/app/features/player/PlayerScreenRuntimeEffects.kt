@@ -565,6 +565,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
     }
 
     BindSportsFallbackEffects(isLoading = snapshotSignals.isLoading)
+    BindLiveChannelFallbackEffects(isLoading = snapshotSignals.isLoading)
 
     LaunchedEffect(
         folded,

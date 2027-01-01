@@ -384,13 +384,10 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     resetSportsFallback()
     scope.launch {
-        val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrElse { error ->
-            if (error is CancellationException) throw error
-            if (channel.addon != null) {
-                NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
-                return@launch
-            }
-            channel
+        val playableChannel = LiveTvRepository.prepareToOpen(channel, waitForSlow = true)
+        if (playableChannel == null) {
+            NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
+            return@launch
         }
         switchToPreparedLiveChannel(playableChannel)
     }

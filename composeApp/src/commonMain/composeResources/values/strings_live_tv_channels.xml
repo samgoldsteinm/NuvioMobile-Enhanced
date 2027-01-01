@@ -5,7 +5,18 @@
     <string name="live_tv_language_title">Channel language</string>
     <string name="live_tv_language_all">All languages</string>
     <string name="live_tv_language_unknown">Language not listed</string>
+    <string name="live_tv_language_and_unknown">%1$s + not listed</string>
+    <string name="live_tv_language_include_unknown">Also show channels with no language listed (%1$d)</string>
+    <string name="live_tv_categories_title">Categories</string>
+    <string name="live_tv_categories_description">Uncheck the ones you don’t want in the category list. Their channels stay in All channels, the guide and search.</string>
+    <string name="live_tv_categories_hidden_count">Categories (%1$d hidden)</string>
+    <string name="live_tv_categories_hidden_group">From hidden categories</string>
+    <string name="live_tv_categories_show_all">Show all</string>
+    <string name="live_tv_categories_hide_all">Hide all</string>
+    <string name="live_tv_categories_search_placeholder">Search categories</string>
+    <string name="live_tv_categories_no_matches">No matching categories</string>
     <string name="live_tv_language_search_placeholder">Search languages</string>
     <string name="live_tv_language_no_matches">No matching languages</string>
     <string name="live_tv_channel_no_source">Nothing to play for %1$s right now</string>
+    <string name="live_tv_channel_next_source">That source isn’t working. Trying %1$s</string>
 </resources>

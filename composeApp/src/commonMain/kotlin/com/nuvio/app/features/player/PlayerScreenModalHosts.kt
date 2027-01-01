@@ -229,7 +229,7 @@ internal fun PlayerScreenModalHosts(
     PlayerLiveChannelsPanel(
         visible = showLiveChannelsPanel,
         channels = liveTvChannels,
-        currentStreamUrl = liveTvChannels.firstOrNull { it.id == activeLiveChannelId }?.streamUrl,
+        currentChannelId = activeLiveChannelId,
         onChannelSelected = onLiveChannelSelected,
         onDismiss = onLiveChannelsPanelDismissed,
     )

@@ -42,22 +42,25 @@ internal data class LiveTvAddonCatalog(
     val addonName: String,
     val type: String,
     val catalogId: String,
-    /** The channels' group: the add-on's name, with the catalog's when it has several. */
-    val group: String,
+    /** What the add-on calls this list, which can name a language. Its channels' group is the add-on itself. */
+    val catalogName: String,
     /** The genres to ask for; null asks without one. */
     val genres: List<String?>,
     val supportsSkip: Boolean,
 )
 
 private const val CATALOG_TIMEOUT_MILLIS = 20_000L
-private const val MAX_PAGES = 40
+private const val MAX_PAGES = 300
 private const val MAX_GENRES = 40
+
+/** Bumped when channels are read differently, so saved ones are loaded again. */
+private const val ADDON_CHANNELS_FORMAT = 3
 
 private val addonChannelsJson = Json { ignoreUnknownKeys = true }
 
 internal fun liveTvAddonCatalogs(addons: List<ManagedAddon>): List<LiveTvAddonCatalog> =
     addons.filter { it.isActive }.flatMap { addon ->
-        val catalogs = addon.manifest?.catalogs.orEmpty().filter { it.type.equals("tv", ignoreCase = true) }.mapNotNull { catalog ->
+        addon.manifest?.catalogs.orEmpty().filter { it.type.equals("tv", ignoreCase = true) }.mapNotNull { catalog ->
             val genreExtra = catalog.extra.firstOrNull { it.name.trim().equals("genre", ignoreCase = true) && it.options.isNotEmpty() }
             val genres: List<String?> = when {
                 catalog.isSearchOnlyCatalog() -> emptyList()
@@ -73,12 +76,11 @@ internal fun liveTvAddonCatalogs(addons: List<ManagedAddon>): List<LiveTvAddonCa
                 addonName = addon.displayTitle,
                 type = catalog.type,
                 catalogId = catalog.id,
-                group = catalog.name.ifBlank { catalog.id },
+                catalogName = catalog.name.ifBlank { catalog.id },
                 genres = genres,
                 supportsSkip = catalog.extra.any { it.name.trim().equals("skip", ignoreCase = true) } || catalog.requiresExtra("skip"),
             )
         }
-        catalogs.map { it.copy(group = if (catalogs.size == 1) it.addonName else "${it.addonName} · ${it.group}") }
     }
 
 internal class LiveTvAddonChannelsResult(
@@ -157,13 +159,13 @@ internal fun parseLiveTvAddonChannels(payload: String, catalog: LiveTvAddonCatal
             // Never opened: [firstLiveTvAddonSource] replaces it.
             streamUrl = "nuvio-addon-channel://$key",
             logoUrl = item.text("logo") ?: item.text("poster"),
-            group = catalog.group,
+            group = catalog.addonName.trim(),
             playlistId = catalog.manifestUrl,
             playlistName = catalog.addonName,
             epgId = epgId,
             languages = guessLiveTvLanguages(
                 name = name,
-                group = (listOf(catalog.group) + genres).joinToString(" "),
+                group = (listOf(catalog.addonName, catalog.catalogName) + genres).joinToString(" "),
                 epgId = epgId,
                 language = item.text("language"),
                 country = item.text("country"),
@@ -206,9 +208,11 @@ internal fun LiveTvChannel.asAddonEvent(): LiveTvSportsAddonEvent? = addon?.let 
 private suspend fun LiveTvChannel.playableStreams(): List<StreamItem> =
     asAddonEvent()?.let { LiveTvSportsStreamRepository.streams(it).streams }.orEmpty().filter { it.playsFromSportsHub }
 
-/** The channel with its only address, or null when there is a choice to make or nothing the player opens by itself. */
-internal suspend fun onlyLiveTvAddonSource(channel: LiveTvChannel): LiveTvChannel? =
-    channel.playableStreams().singleOrNull()?.let { channel.resolvedTo(it) }
+/** The channel with each address its add-on gives, the sharpest first. */
+internal suspend fun liveTvAddonSources(channel: LiveTvChannel): List<LiveTvChannel> =
+    channel.playableStreams()
+        .sortedByDescending { stream -> liveTvChannelTraits("${stream.name.orEmpty()} ${stream.description.orEmpty()}", null).quality }
+        .mapNotNull { channel.resolvedTo(it) }
 
 /** The channel with the first address that works out. */
 internal suspend fun firstLiveTvAddonSource(channel: LiveTvChannel): LiveTvChannel {
@@ -237,7 +241,7 @@ private fun clearKeyDrm(value: String): PlaybackDrm? = value.split(',')
     ?.let { PlaybackDrm(scheme = PlaybackDrmScheme.ClearKey, clearKeys = it) }
 
 internal fun liveTvAddonSignature(catalogs: List<LiveTvAddonCatalog>): String =
-    catalogs.joinToString("\n").let { "${it.length}:${it.hashCode()}" }
+    catalogs.joinToString("\n").let { "$ADDON_CHANNELS_FORMAT:${it.length}:${it.hashCode()}" }
 
 @Serializable
 internal data class LiveTvCachedAddonChannels(

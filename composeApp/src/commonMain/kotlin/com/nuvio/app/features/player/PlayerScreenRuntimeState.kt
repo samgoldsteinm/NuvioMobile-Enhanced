@@ -318,6 +318,7 @@ internal class PlayerScreenRuntime(
     val sportsFallbackRenewedKeys = mutableSetOf<String>()
     var sportsFallbackAttempts = 0
     var sportsFallbackJob: Job? = null
+    var liveChannelFallbackJob: Job? = null
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null

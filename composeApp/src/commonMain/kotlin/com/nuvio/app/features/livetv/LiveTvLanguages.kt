@@ -8,6 +8,17 @@ import kotlinx.serialization.json.Json
 /** Selects the channels whose language is not known. */
 internal const val LIVE_TV_LANGUAGE_UNKNOWN = "?"
 
+/** Ends a saved choice that leaves out the channels whose language is not known: "eng-". */
+private const val WITHOUT_UNKNOWN = "-"
+
+/** The saved choice: a language, or none, and whether channels without a known one come along. */
+internal data class LiveTvLanguageChoice(val code: String, val withUnknown: Boolean) {
+    val saved: String get() = if (withUnknown) code else code + WITHOUT_UNKNOWN
+}
+
+internal fun liveTvLanguageChoice(saved: String) =
+    LiveTvLanguageChoice(saved.removeSuffix(WITHOUT_UNKNOWN), !saved.endsWith(WITHOUT_UNKNOWN))
+
 private const val PUBLIC_LANGUAGES_URL = "https://iptv-org.github.io/api/feeds.json"
 
 internal data class LiveTvLanguageOption(val code: String, val label: String, val channelCount: Int)
@@ -85,6 +96,16 @@ private val languageByTag = mapOf(
 
 /** Words that name a country more than a language: "US Latino" is Spanish and "Canada French" is French. */
 private val countryWords = setOf("usa", "american", "america", "canada", "canadian", "india", "indian", "australia")
+
+/** "Croatia vs Kazakhstan", "French Open" and "F1: Mexico Grand Prix" name who plays or where, not a language. */
+private val eventName = Regex(
+    "\\s(?:vs?\\.?|@)\\s|\\b(?:grand prix|gp|f1|motogp|open|cup|championships?|league|tournament|qualifying|round \\d+|week \\d+)\\b",
+    RegexOption.IGNORE_CASE,
+)
+/** "Real Madrid vs Getafe (Spanish)" */
+private val bracketed = Regex("[(\\[]([^)\\]]+)[)\\]]")
+/** "ABC 10 (wplg) Miami" and "CBS (krqe) Albuquerque": a United States station by its call sign. */
+private val usStation = Regex("\\b(?:abc|cbs|nbc|fox|pbs|cw|mynetworktv)\\b.*\\b[kw][a-z]{2,3}\\b", RegexOption.IGNORE_CASE)
 private val languagePrefix = Regex("^[^\\p{L}\\p{N}]*(\\p{L}{2,5})(?:\\s*[:|\\])]|\\s+[-\u2013]\\s|\\s*[\u2605\u25CF\u258E\u2503])")
 
 internal fun liveTvLanguageLabel(code: String): String = languageLabels[code] ?: code.uppercase()
@@ -103,14 +124,18 @@ internal fun guessLiveTvLanguages(
         ?.takeIf { it.isNotEmpty() }
         ?.let { return it }
     val code = namedLanguage(group.orEmpty())
-        ?: namedLanguage(name)
+        ?: nameLanguage(name)
         ?: prefixedLanguage(name)
         ?: groupLanguage(group.orEmpty())
         ?: country?.split(',', ';')?.firstNotNullOfOrNull { languageByCountry[it.trim().lowercase()] }
         ?: scriptLanguage(name)
+        ?: "eng".takeIf { usStation.containsMatchIn(name) }
         ?: liveTvCountryOfEpgId(epgId)?.let(languageByCountry::get)
     return listOfNotNull(code)
 }
+
+/** "EN", "English" and "Spanish", as lists write them next to a name. */
+internal fun isLiveTvLanguageLabel(value: String): Boolean = languageByTag.containsKey(value) || languageByWord.containsKey(value)
 
 internal fun LiveTvChannel.withGuessedLanguages(): LiveTvChannel =
     copy(languages = guessLiveTvLanguages(name = name, group = group, epgId = epgId))
@@ -147,13 +172,28 @@ private fun withoutAccent(char: Char): Char = when (char) {
     else -> char
 }
 
+private fun nameLanguage(name: String): String? =
+    if (eventName.containsMatchIn(name)) {
+        bracketed.findAll(name).firstNotNullOfOrNull { namedLanguage(it.groupValues[1]) }
+    } else {
+        namedLanguage(name)
+    }
+
 /** A language that is spelled out. */
 private fun namedLanguage(value: String): String? =
-    languageWords(value).firstNotNullOfOrNull { word -> languageByWord[word]?.takeIf { word !in countryWords } }
+    languageWords(value).let { words ->
+        words.withIndex().firstNotNullOfOrNull { (index, word) ->
+            val isNewMexico = word == "mexico" && words.getOrNull(index - 1) == "new"
+            languageByWord[word]?.takeIf { word !in countryWords && !isNewMexico }
+        }
+    }
 
 /** "US: ESPN", "[FR] TF1" or "UK | BBC One". */
 private fun prefixedLanguage(value: String): String? =
-    languagePrefix.find(value)?.groupValues?.get(1)?.lowercase()?.let(languageByCountry::get)
+    languagePrefix.find(value)
+        // "(gt) MSG" is a mark some lists put before channels, not Guatemala.
+        ?.takeUnless { it.value.trim().equals("(gt)", ignoreCase = true) || it.value.endsWith("(gt)", ignoreCase = true) }
+        ?.groupValues?.get(1)?.lowercase()?.let(languageByCountry::get)
 
 private fun groupLanguage(group: String): String? = prefixedLanguage(group)
     ?: languageByCountry[group.trim().lowercase()]
@@ -229,10 +269,16 @@ internal fun liveTvLanguageOptions(channels: List<LiveTvChannel>, unknownLabel: 
     return if (unknown == 0 || known.isEmpty()) known else known + LiveTvLanguageOption(LIVE_TV_LANGUAGE_UNKNOWN, unknownLabel, unknown)
 }
 
-/** An empty [language], or one no channel has, shows every channel. */
+/** [language] is a [LiveTvLanguageChoice.saved]. An empty one, or one no channel has, shows every channel. */
 internal fun List<LiveTvChannel>.inLiveTvLanguage(language: String): List<LiveTvChannel> {
-    if (language.isEmpty()) return this
-    return filter { channel ->
-        if (language == LIVE_TV_LANGUAGE_UNKNOWN) channel.languages.isEmpty() else language in channel.languages
-    }.ifEmpty { this }
+    val (code, withUnknown) = liveTvLanguageChoice(language)
+    if (code.isEmpty()) return this
+    val matches = filter { channel ->
+        if (code == LIVE_TV_LANGUAGE_UNKNOWN) channel.languages.isEmpty() else code in channel.languages
+    }
+    return when {
+        matches.isEmpty() -> this
+        withUnknown && code != LIVE_TV_LANGUAGE_UNKNOWN -> filter { it.languages.isEmpty() || code in it.languages }
+        else -> matches
+    }
 }

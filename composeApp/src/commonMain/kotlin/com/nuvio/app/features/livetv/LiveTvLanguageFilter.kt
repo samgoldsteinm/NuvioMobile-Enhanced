@@ -45,6 +45,8 @@ import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.live_tv_language_all
+import nuvio.composeapp.generated.resources.live_tv_language_and_unknown
+import nuvio.composeapp.generated.resources.live_tv_language_include_unknown
 import nuvio.composeapp.generated.resources.live_tv_language_no_matches
 import nuvio.composeapp.generated.resources.live_tv_language_search_placeholder
 import nuvio.composeapp.generated.resources.live_tv_language_title
@@ -62,7 +64,9 @@ internal fun LiveTvLanguageChip(
     var isSheetVisible by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
-    val selected = languages.firstOrNull { it.code == selectedLanguage }
+    val choice = liveTvLanguageChoice(selectedLanguage)
+    val selected = languages.firstOrNull { it.code == choice.code }
+    val unknown = languages.firstOrNull { it.code == LIVE_TV_LANGUAGE_UNKNOWN }
     val shape = tokens.shapes.chip
     val tint = if (selected != null) tokens.colors.accent else tokens.colors.textMuted
 
@@ -87,7 +91,12 @@ internal fun LiveTvLanguageChip(
             tint = tint,
         )
         Text(
-            text = selected?.label ?: stringResource(Res.string.live_tv_language_all),
+            text = when {
+                selected == null -> stringResource(Res.string.live_tv_language_all)
+                choice.withUnknown && unknown != null && selected != unknown ->
+                    stringResource(Res.string.live_tv_language_and_unknown, selected.label)
+                else -> selected.label
+            },
             style = MaterialTheme.typography.labelLarge,
             color = if (selected != null) tokens.colors.accent else tokens.colors.textSecondary,
             fontWeight = if (selected != null) FontWeight.SemiBold else FontWeight.Medium,
@@ -109,7 +118,7 @@ internal fun LiveTvLanguageChip(
     }
 
     fun select(code: String) {
-        onLanguageSelected(code)
+        onLanguageSelected(choice.copy(code = code).saved)
         close()
     }
 
@@ -165,6 +174,16 @@ internal fun LiveTvLanguageChip(
                     )
                     LiveTvFilterSheetDivider()
                 }
+                if (unknown != null) {
+                    item(key = "with-unknown") {
+                        LiveTvFilterSheetSwitchRow(
+                            title = stringResource(Res.string.live_tv_language_include_unknown, unknown.channelCount),
+                            checked = choice.withUnknown,
+                            onCheckedChange = { onLanguageSelected(choice.copy(withUnknown = it).saved) },
+                        )
+                        LiveTvFilterSheetDivider()
+                    }
+                }
             } else if (matches.isEmpty()) {
                 item(key = "none") {
                     Text(
@@ -181,7 +200,7 @@ internal fun LiveTvLanguageChip(
             items(items = matches, key = { "language:${it.code}" }) { language ->
                 LiveTvFilterSheetRow(
                     title = "${language.label} (${language.channelCount})",
-                    selected = language.code == selectedLanguage,
+                    selected = language.code == choice.code,
                     onClick = { select(language.code) },
                 )
                 if (language != matches.last()) LiveTvFilterSheetDivider()

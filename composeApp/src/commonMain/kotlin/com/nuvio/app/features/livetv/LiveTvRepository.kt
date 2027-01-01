@@ -29,6 +29,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlin.random.Random
 import kotlin.time.Clock
 
+private const val FAILED_SOURCE_MILLIS = 15 * 60_000L
+private const val WORKED_SOURCE_MILLIS = 3 * 24 * 60 * 60_000L
+private const val MAX_WORKED_SOURCES = 200
+
 object LiveTvRepository {
     private val log = Logger.withTag("LiveTvRepository")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -113,6 +117,7 @@ object LiveTvRepository {
 
     private suspend fun setAddonChannels(channels: List<LiveTvChannel>) {
         addonChannelsKey = withContext(Dispatchers.Default) {
+            channels.forEach { it.traits }
             if (channels.isEmpty()) "" else "#a${channels.size}:${channels.map { it.id to it.name }.hashCode()}"
         }
         addonChannels = channels
@@ -166,6 +171,9 @@ object LiveTvRepository {
             isChannelGridEnabled = LiveTvStorage.loadChannelViewMode() == "grid",
             channelLanguage = LiveTvStorage.loadChannelLanguage().orEmpty(),
             toggledChannelGroups = LiveTvStorage.loadToggledChannelGroupsBlob().orEmpty().lineSequence().filter(String::isNotBlank).toSet(),
+            // Each line starts with "=", so the empty key of channels without a category is kept.
+            hiddenChannelGroups = LiveTvStorage.loadHiddenChannelGroupsBlob().orEmpty().lineSequence()
+                .filter { it.startsWith('=') }.map { it.drop(1) }.toSet(),
             isNavigationEnabled = LiveTvStorage.loadNavigationEnabled() ?: true,
             epgSources = decodeEpgSources(LiveTvStorage.loadEpgSourcesBlob().orEmpty()),
             isEpgAutoDetectEnabled = LiveTvStorage.loadEpgAutoDetectEnabled() ?: true,
@@ -193,7 +201,9 @@ object LiveTvRepository {
         refreshJob = scope.launch {
             // The saved guide was matched to the add-on channels as well.
             addonRestoreJob?.join()
-            val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels() }
+            val cachedChannels = withContext(Dispatchers.Default) {
+                LiveTvCacheStore.loadChannels()?.also { saved -> saved.channels.forEach { it.traits } }
+            }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
             restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
@@ -418,11 +428,62 @@ object LiveTvRepository {
         return playable
     }
 
-    /** Like [prepareForPlayback], but null when the app's stream list should open instead. */
-    suspend fun prepareToOpen(channel: LiveTvChannel): LiveTvChannel? {
-        if (channel.addon == null) return prepareForPlayback(channel)
-        // The list shows its own progress while a slow add-on answers.
-        return withTimeoutOrNull(6_000L) { onlyLiveTvAddonSource(channel) }?.also { PlaybackDrmRegistry.register(it.streamUrl, it.drm) }
+    /**
+     * The best source of a channel, under the channel's own name. The player takes the next one from
+     * [LiveTvChannelSessions] when it fails. Null when no source gives an address in time.
+     */
+    suspend fun prepareToOpen(channel: LiveTvChannel, waitForSlow: Boolean = false): LiveTvChannel? {
+        val session = LiveTvChannelSession(channel, workedSourceIds(), failedSourceIds(), ::readySources)
+        LiveTvChannelSessions.remember(session)
+        return session.next(waitForSlow)?.playable
+    }
+
+    private suspend fun readySources(source: LiveTvChannel): List<LiveTvReadySource> {
+        val from = source.playlistName.orEmpty().ifBlank { source.name }
+        val playable = if (source.addon != null) liveTvAddonSources(source) else listOf(prepareForPlayback(source))
+        return playable.map { found ->
+            PlaybackDrmRegistry.register(found.streamUrl, found.drm)
+            LiveTvReadySource(source.id, from, found)
+        }
+    }
+
+    private val failedSources = mutableMapOf<String, Long>()
+
+    private fun failedSourceIds(): Set<String> {
+        val now = Clock.System.now().toEpochMilliseconds()
+        failedSources.entries.removeAll { now - it.value > FAILED_SOURCE_MILLIS }
+        return failedSources.keys.toSet()
+    }
+
+    private fun workedSourceIds(): Set<String> = loadWorkedSources().keys
+
+    private fun loadWorkedSources(): Map<String, Long> {
+        val now = Clock.System.now().toEpochMilliseconds()
+        return LiveTvStorage.loadWorkedSourcesBlob().orEmpty().lineSequence().mapNotNull { line ->
+            val savedAt = line.substringBefore(' ').toLongOrNull() ?: return@mapNotNull null
+            (line.substringAfter(' ') to savedAt).takeIf { now - savedAt in 0 until WORKED_SOURCE_MILLIS }
+        }.toMap()
+    }
+
+    internal fun markSourceFailed(sourceId: String) {
+        failedSources[sourceId] = Clock.System.now().toEpochMilliseconds()
+        val worked = loadWorkedSources()
+        if (sourceId in worked) saveWorkedSources(worked - sourceId)
+    }
+
+    /** Starts with this source for the next few days, because a better one did not play. */
+    internal fun markSourceWorked(channel: LiveTvChannel, sourceId: String) {
+        failedSources.remove(sourceId)
+        val worked = loadWorkedSources()
+        if (sourceId in worked) return
+        val sameChannel = channel.sources.mapTo(HashSet()) { it.id }
+        saveWorkedSources(worked.filterKeys { it !in sameChannel } + (sourceId to Clock.System.now().toEpochMilliseconds()))
+    }
+
+    private fun saveWorkedSources(sources: Map<String, Long>) {
+        LiveTvStorage.saveWorkedSourcesBlob(
+            sources.entries.sortedByDescending { it.value }.take(MAX_WORKED_SOURCES).joinToString("\n") { "${it.value} ${it.key}" },
+        )
     }
 
     fun refresh() {
@@ -546,6 +607,7 @@ object LiveTvRepository {
                 playlistUrl = playlists.firstEnabledUrlSource(),
                 playlists = playlists,
             )
+            withContext(Dispatchers.Default) { channels.forEach { it.traits } }
             ownChannels = channels
             publishChannels(
                 isLoading = false,
@@ -728,16 +790,11 @@ object LiveTvRepository {
         refreshEpg(force = false)
     }
 
-    fun toggleFavoriteChannel(channelId: String) {
+    fun toggleFavoriteChannel(channel: LiveTvChannel) {
         ensureLoaded()
+        val ids = channel.sources.mapTo(HashSet()) { it.id }
         val favorites = _uiState.value.favoriteChannelIds
-            .let { current ->
-                if (channelId in current) {
-                    current - channelId
-                } else {
-                    current + channelId
-                }
-            }
+            .let { current -> if (current.any { it in ids }) current - ids else current + channel.id }
         persistFavoriteChannelIds(favorites)
         _uiState.value = _uiState.value.copy(favoriteChannelIds = favorites)
     }
@@ -764,6 +821,12 @@ object LiveTvRepository {
         ensureLoaded()
         LiveTvStorage.saveChannelLanguage(language)
         _uiState.value = _uiState.value.copy(channelLanguage = language)
+    }
+
+    fun setHiddenChannelGroups(hidden: Set<String>) {
+        ensureLoaded()
+        LiveTvStorage.saveHiddenChannelGroupsBlob(hidden.joinToString("\n") { "=$it" })
+        _uiState.value = _uiState.value.copy(hiddenChannelGroups = hidden)
     }
 
     fun toggleChannelGroup(key: String) {

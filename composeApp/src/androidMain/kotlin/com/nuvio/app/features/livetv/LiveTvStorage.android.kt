@@ -20,6 +20,8 @@ actual object LiveTvStorage {
     private const val epgAutoDetectEnabledKey = "epg_auto_detect_enabled"
     private const val sportsHubBlobKey = "sports_hub_blob"
     private const val toggledChannelGroupsBlobKey = "toggled_channel_groups_blob"
+    private const val hiddenChannelGroupsBlobKey = "hidden_channel_groups_blob"
+    private const val workedSourcesBlobKey = "worked_sources_blob"
 
     private var preferences: SharedPreferences? = null
 
@@ -114,6 +116,26 @@ actual object LiveTvStorage {
         preferences
             ?.edit()
             ?.putString(ProfileScopedKey.of(channelLanguageKey), language)
+            ?.apply()
+    }
+
+    actual fun loadHiddenChannelGroupsBlob(): String? =
+        preferences?.getString(ProfileScopedKey.of(hiddenChannelGroupsBlobKey), null)
+
+    actual fun saveHiddenChannelGroupsBlob(blob: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(hiddenChannelGroupsBlobKey), blob)
+            ?.apply()
+    }
+
+    actual fun loadWorkedSourcesBlob(): String? =
+        preferences?.getString(ProfileScopedKey.of(workedSourcesBlobKey), null)
+
+    actual fun saveWorkedSourcesBlob(blob: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(workedSourcesBlobKey), blob)
             ?.apply()
     }
 

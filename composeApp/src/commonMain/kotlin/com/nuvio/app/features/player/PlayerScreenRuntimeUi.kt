@@ -67,6 +67,7 @@ import com.nuvio.app.features.tracking.TrackingRatingTarget
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.currentProgram
 import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
+import com.nuvio.app.features.livetv.sources
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -578,7 +579,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     }
     val liveTvEpgState by LiveTvRepository.uiState.collectAsStateWithLifecycle()
     val liveTvNowProgramTitle = if (isLiveTvPlayback) {
-        activeVideoId?.let { channelId -> liveTvEpgState.epgPrograms[channelId] }
+        (liveChannelSession?.channel?.sources?.map { it.id } ?: listOfNotNull(activeVideoId))
+            .firstNotNullOfOrNull { channelId -> liveTvEpgState.epgPrograms[channelId]?.takeIf { it.isNotEmpty() } }
             ?.currentProgram(liveTvEpgNowMillis)
             ?.title
     } else {
