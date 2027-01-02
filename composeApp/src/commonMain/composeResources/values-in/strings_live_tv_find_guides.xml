@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_find_guides">Cari panduan untuk saluran saya</string>
+    <string name="live_tv_find_guides_description">Memeriksa panduan TV publik gratis dan menambahkan yang memuat saluran Anda. Memakai bahasa dan wilayah yang Anda pilih.</string>
+    <string name="live_tv_find_guides_searching">Mencari panduan…</string>
+    <string name="live_tv_find_guides_checking">Memeriksa %1$s</string>
+    <string name="live_tv_find_guides_found">Panduan ditambahkan: %1$d. Saluran yang kini punya panduan: %2$d.</string>
+    <string name="live_tv_find_guides_complete">Semua saluran Anda sudah punya panduan.</string>
+    <string name="live_tv_find_guides_none">Tidak ada panduan gratis untuk saluran Anda yang lain.</string>
+    <string name="live_tv_find_guides_failed">Panduan gratis tidak dapat dijangkau. Coba lagi nanti.</string>
+</resources>

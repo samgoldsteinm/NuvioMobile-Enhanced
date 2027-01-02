@@ -654,6 +654,58 @@ object LiveTvRepository {
         updateEpgSources(current + source)
     }
 
+    private val _guideSearch = MutableStateFlow(LiveTvGuideSearch())
+    val guideSearch: StateFlow<LiveTvGuideSearch> = _guideSearch.asStateFlow()
+
+    /** Looks through free public guides for the shown channels that have no programs, and adds the ones that help. */
+    fun findGuides() {
+        ensureLoaded()
+        if (_guideSearch.value.isSearching) return
+        _guideSearch.value = LiveTvGuideSearch(isSearching = true)
+        scope.launch {
+            val result = try {
+                searchGuides()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.w(error) { "Failed to look for guides" }
+                LiveTvGuideSearchResult.Failed
+            }
+            _guideSearch.value = LiveTvGuideSearch(result = result)
+        }
+    }
+
+    private suspend fun searchGuides(): LiveTvGuideSearchResult = withContext(Dispatchers.Default) {
+        val state = _uiState.value
+        val missing = state.channels.mergedLiveTvChannels().filteredBy(state.channelLanguage, state.channelRegion).merged.channels
+            .filter { channel -> channel.sources.all { state.epgPrograms[it.id].isNullOrEmpty() } }
+        if (missing.isEmpty()) return@withContext LiveTvGuideSearchResult.NothingMissing
+        val finder = LiveTvGuideFinder(
+            wishes = missing.map(LiveTvChannel::guideWish),
+            listed = parseFreeGuideListing(httpGetText(FREE_GUIDE_LISTING_URL), ::normalizeEpgChannelName, ::liveTvRegionLabel),
+            knownUrls = state.epgSources.mapTo(HashSet()) { it.url } + detectedEpgUrls,
+        )
+        val wanted = LiveTvWantedPrograms(state.channels)
+        val nowMillis = Clock.System.now().toEpochMilliseconds()
+        val loaded = HashMap<String, LiveTvCachedEpgGuide>()
+        val found = finder.find(onTry = { guide -> _guideSearch.value = LiveTvGuideSearch(isSearching = true, currentGuide = guide.name) }) { free ->
+            val guide = fetchXmltvGuide(free.url, nowMillis, wanted)
+            val programs = matchEpgToChannels(missing.flatMap { it.sources }, listOf(guide))
+            loaded[free.url] = LiveTvCachedEpgGuide(guide, nowMillis, wanted)
+            missing.filter { channel -> channel.sources.any { it.id in programs } }.mapTo(HashSet()) { it.id }
+        }
+        if (found.guides.isEmpty()) return@withContext if (found.allFailed) LiveTvGuideSearchResult.Failed else LiveTvGuideSearchResult.NothingFound
+        withContext(Dispatchers.Main) {
+            // Already downloaded, so showing them does not load them again.
+            found.guides.forEach { free -> loaded[free.url]?.let { epgGuideCache["xmltv:${free.url}"] = it } }
+            val current = _uiState.value.epgSources
+            val added = found.guides.filter { free -> current.none { it.url == free.url } }
+                .map { LiveTvEpgSource(id = "found:${it.url.hashCode().toUInt().toString(16)}", name = it.name, url = it.url) }
+            updateEpgSources(current + added)
+        }
+        LiveTvGuideSearchResult.Found(found.guides.size, found.channelCount)
+    }
+
     fun removeEpgSource(sourceId: String) {
         ensureLoaded()
         updateEpgSources(_uiState.value.epgSources.filterNot { it.id == sourceId })
@@ -766,13 +818,15 @@ object LiveTvRepository {
 
     private fun buildEpgRequests(state: LiveTvUiState): List<LiveTvEpgRequest> {
         val urls = linkedMapOf<String, String>()
-        state.epgSources.filter { it.isEnabled }.forEach { source -> urls.getOrPut(source.url) { source.name } }
+        val (found, own) = state.epgSources.filter { it.isEnabled }.partition { it.isFound }
+        own.forEach { source -> urls.getOrPut(source.url) { source.name } }
         if (state.isEpgAutoDetectEnabled) {
             detectedEpgUrls.forEach { url -> urls.getOrPut(url) { epgSourceNameFromUrl(url) } }
             if (state.xtreamSettings.isConfigured && state.xtreamSettings.isEnabled) {
                 urls.getOrPut(xtreamEpgUrl(state.xtreamSettings)) { "Xtream" }
             }
         }
+        found.forEach { source -> urls.getOrPut(source.url) { source.name } }
         return buildList {
             urls.forEach { (url, label) ->
                 add(LiveTvEpgRequest(cacheKey = "xmltv:$url", label = label) { nowMillis, wanted -> fetchXmltvGuide(url, nowMillis, wanted) })
@@ -908,12 +962,20 @@ private const val NO_CHANNELS_MESSAGE = "No channels found in these playlists."
 private const val ADDONS_SETTLE_MILLIS = 8_000L
 private const val ADDON_CHANNELS_TTL_MILLIS = 6L * 60L * 60L * 1000L
 
+private fun LiveTvChannel.guideWish() = LiveTvGuideWish(
+    id = id,
+    names = sources.flatMapTo(HashSet()) { source ->
+        source.epgId?.takeIf(String::isNotBlank)?.let(::epgIdNameCandidates).orEmpty() + normalizeEpgChannelName(source.name)
+    } - "",
+    country = sources.firstNotNullOfOrNull { liveTvChannelCountry(it.name, it.epgId) },
+)
+
 private const val EPG_GUIDES_AT_ONCE = 2
 private const val LIVE_TV_EPG_CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L
 
 private fun liveTvEpgSignature(state: LiveTvUiState, requests: List<LiveTvEpgRequest>): String =
-    // m2: a channel no longer gets the programs of its namesake in another country.
-    liveTvChannelSourceSignature(state) + "#m2#" + requests.joinToString("|") { it.cacheKey }.let { "${it.length}:${it.hashCode()}" }
+    // m3: a channel no longer gets the programs of its namesake in another country or of its west coast feed.
+    liveTvChannelSourceSignature(state) + "#m3#" + requests.joinToString("|") { it.cacheKey }.let { "${it.length}:${it.hashCode()}" }
 
 internal data class LiveTvCachedEpgGuide(
     val guide: LiveTvEpgGuide,

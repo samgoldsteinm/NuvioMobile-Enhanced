@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.livetv.LiveTvEpgSource
+import com.nuvio.app.features.livetv.LiveTvGuideSearchResult
 import com.nuvio.app.features.livetv.LiveTvPlaylist
 import com.nuvio.app.features.livetv.LiveTvPlaylistType
 import com.nuvio.app.features.livetv.LiveTvRepository
@@ -44,6 +46,14 @@ import nuvio.composeapp.generated.resources.live_tv_settings_cancel_edit
 import nuvio.composeapp.generated.resources.live_tv_settings_configured_playlists
 import nuvio.composeapp.generated.resources.live_tv_settings_description
 import nuvio.composeapp.generated.resources.live_tv_settings_edit_playlist
+import nuvio.composeapp.generated.resources.live_tv_find_guides
+import nuvio.composeapp.generated.resources.live_tv_find_guides_checking
+import nuvio.composeapp.generated.resources.live_tv_find_guides_complete
+import nuvio.composeapp.generated.resources.live_tv_find_guides_description
+import nuvio.composeapp.generated.resources.live_tv_find_guides_failed
+import nuvio.composeapp.generated.resources.live_tv_find_guides_found
+import nuvio.composeapp.generated.resources.live_tv_find_guides_none
+import nuvio.composeapp.generated.resources.live_tv_find_guides_searching
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_add
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_auto_description
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_auto_title
@@ -337,6 +347,8 @@ private fun LiveTvEpgSettingsRow(
             )
         }
 
+        LiveTvFindGuides(uiState)
+
         OutlinedTextField(
             value = draftName,
             onValueChange = { draftName = it },
@@ -424,6 +436,31 @@ private fun LiveTvEpgSettingsRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveTvFindGuides(uiState: LiveTvUiState) {
+    val search by LiveTvRepository.guideSearch.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = LiveTvRepository::findGuides,
+            enabled = uiState.channels.isNotEmpty() && !uiState.isLoading && !uiState.isEpgLoading && !search.isSearching,
+        ) {
+            Text(stringResource(if (search.isSearching) Res.string.live_tv_find_guides_searching else Res.string.live_tv_find_guides))
+        }
+        Text(
+            text = when (val result = search.result) {
+                is LiveTvGuideSearchResult.Found -> stringResource(Res.string.live_tv_find_guides_found, result.guideCount, result.channelCount)
+                LiveTvGuideSearchResult.NothingMissing -> stringResource(Res.string.live_tv_find_guides_complete)
+                LiveTvGuideSearchResult.NothingFound -> stringResource(Res.string.live_tv_find_guides_none)
+                LiveTvGuideSearchResult.Failed -> stringResource(Res.string.live_tv_find_guides_failed)
+                null -> search.currentGuide?.let { stringResource(Res.string.live_tv_find_guides_checking, it) }
+                    ?: stringResource(Res.string.live_tv_find_guides_description)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (search.result == LiveTvGuideSearchResult.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

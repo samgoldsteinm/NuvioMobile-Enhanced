@@ -50,7 +50,24 @@ data class LiveTvEpgSource(
     val name: String,
     val url: String,
     val isEnabled: Boolean = true,
+) {
+    /** Added by the search for free guides. Used after the guides of the playlists themselves. */
+    val isFound: Boolean get() = id.startsWith("found:")
+}
+
+data class LiveTvGuideSearch(
+    val isSearching: Boolean = false,
+    /** The guide that is being looked at. */
+    val currentGuide: String? = null,
+    val result: LiveTvGuideSearchResult? = null,
 )
+
+sealed interface LiveTvGuideSearchResult {
+    data class Found(val guideCount: Int, val channelCount: Int) : LiveTvGuideSearchResult
+    data object NothingMissing : LiveTvGuideSearchResult
+    data object NothingFound : LiveTvGuideSearchResult
+    data object Failed : LiveTvGuideSearchResult
+}
 
 data class LiveTvStalkerSettings(
     val portalUrl: String = "",
