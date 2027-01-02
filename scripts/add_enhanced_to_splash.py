@@ -8,8 +8,8 @@ from fontTools.ttLib import TTFont
 from generate_app_icon_assets import ROOT, SPLASH_ANIMATION, VARIANTS, launch_animation
 
 FONT = ROOT / "composeApp/src/commonMain/composeResources/font/jetbrains_sans_bold.ttf"
-WORD = "ENHANCED"
-LAYER_PREFIX = "Enhanced "
+WORD = "LIVE"
+LAYER_PREFIX = "Live "
 BRAND_LAYERS = ("N", "U", "V", "I", "O")
 BASE_END = 72
 END = 102
@@ -23,6 +23,7 @@ REVEAL_STAGGER = 2
 REVEAL_FRAMES = 14
 REVEAL_RISE = 34
 CENTER = 768
+MAX_GAP = 0.45
 GRADIENT = [0, 0.224, 0.776, 0.89, 0.5, 0.396, 0.369, 0.89, 1, 0.718, 0.302, 0.961]
 EASE_OUT = ({"x": 0.3, "y": 1}, {"x": 0.2, "y": 0})
 
@@ -114,8 +115,9 @@ def letters(left, right):
         xs = [point[0] for path in pen.paths for point in path["v"]]
         outlines.append((letter, min(xs), max(xs)))
     ink = sum(high - low for _, low, high in outlines)
-    gap = (right - left - ink) / (len(WORD) - 1)
-    cursor = left
+    # A short word is centered under the brand instead of being spread over its whole width.
+    gap = min((right - left - ink) / (len(WORD) - 1), FONT_SIZE * MAX_GAP)
+    cursor = (left + right - ink - gap * (len(WORD) - 1)) / 2
     for index, (letter, low, high) in enumerate(outlines):
         pen = LottiePen(glyphs, scale, cursor - low, baseline)
         glyphs[names[ord(letter)]].draw(pen)
@@ -152,7 +154,7 @@ def main():
     animation = json.loads(SPLASH_ANIMATION.read_text(encoding="utf-8"))
     layers = animation["layers"]
     if animation["op"] != BASE_END or any(layer["nm"].startswith(LAYER_PREFIX) for layer in layers):
-        raise SystemExit("splash.json must be the upstream animation without the Enhanced letters")
+        raise SystemExit("splash.json must be the upstream animation without the extra word")
     left, right = brand_bounds(layers)
     for layer in layers:
         layer["op"] = END
