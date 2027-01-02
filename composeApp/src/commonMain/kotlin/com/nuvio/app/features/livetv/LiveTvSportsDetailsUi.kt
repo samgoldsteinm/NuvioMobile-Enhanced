@@ -1,7 +1,9 @@
 package com.nuvio.app.features.livetv
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,8 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
-import kotlinx.coroutines.delay
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.live_tv_sports_game_overview
+import nuvio.composeapp.generated.resources.live_tv_sports_game_players
+import nuvio.composeapp.generated.resources.live_tv_sports_game_plays
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_attendance
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_details_failed
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_form
@@ -63,7 +68,6 @@ import nuvio.composeapp.generated.resources.live_tv_sports_hub_stat_red
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_stat_saves
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_stat_shots
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_stat_yellow
-import nuvio.composeapp.generated.resources.live_tv_sports_hub_stats
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_substitutes
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_substitution
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_table
@@ -74,15 +78,19 @@ import nuvio.composeapp.generated.resources.live_tv_sports_hub_watch
 import nuvio.composeapp.generated.resources.live_tv_sports_hub_yellow_card
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class LiveTvSportsSheetTab { Stats, Table, Watch }
+internal enum class LiveTvSportsSheetTab { Overview, Players, Plays, Stats, Table, Watch }
 
 internal fun LiveTvSportsLeague.sheetTabs(): List<LiveTvSportsSheetTab> = buildList {
-    if (hasDetails) add(LiveTvSportsSheetTab.Stats)
+    if (hasDetails) {
+        add(LiveTvSportsSheetTab.Overview)
+        add(LiveTvSportsSheetTab.Players)
+        add(LiveTvSportsSheetTab.Plays)
+        add(LiveTvSportsSheetTab.Stats)
+    }
     if (hasTable) add(LiveTvSportsSheetTab.Table)
     add(LiveTvSportsSheetTab.Watch)
 }
 
-private const val LIVE_REFRESH_MILLIS = 60_000L
 private val winColor = Color(0xFF43A047)
 private val lossColor = Color(0xFFE53935)
 private val yellowCardColor = Color(0xFFFBC02D)
@@ -92,6 +100,7 @@ internal fun SportsSheetTabs(
     tabs: List<LiveTvSportsSheetTab>,
     selected: LiveTvSportsSheetTab,
     onSelect: (LiveTvSportsSheetTab) -> Unit,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val tokens = MaterialTheme.nuvio
     Row(
@@ -103,55 +112,68 @@ internal fun SportsSheetTabs(
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        tabs.forEach { tab ->
-            val isSelected = tab == selected
-            val isWatchCall = tab == LiveTvSportsSheetTab.Watch && !isSelected
-            val color = when {
-                isWatchCall -> tokens.colors.onAccent
-                isSelected -> tokens.colors.textPrimary
-                else -> tokens.colors.textSecondary
+        val (watch, others) = tabs.partition { it == LiveTvSportsSheetTab.Watch }
+        if (others.size <= 2) {
+            tabs.forEach { tab -> SportsSheetTab(tab, tab == selected, Modifier.weight(1f)) { onSelect(tab) } }
+        } else {
+            Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                others.forEach { tab -> SportsSheetTab(tab, tab == selected, Modifier) { onSelect(tab) } }
             }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        when {
-                            isWatchCall -> tokens.colors.accent
-                            isSelected -> tokens.colors.overlaySelected
-                            else -> Color.Transparent
-                        },
-                    )
-                    .clickable { onSelect(tab) }
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            ) {
-                if (isWatchCall) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = stringResource(
-                        when (tab) {
-                            LiveTvSportsSheetTab.Watch -> Res.string.live_tv_sports_hub_watch
-                            LiveTvSportsSheetTab.Stats -> Res.string.live_tv_sports_hub_stats
-                            LiveTvSportsSheetTab.Table -> Res.string.live_tv_sports_hub_table
-                        },
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = color,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            watch.forEach { tab -> SportsSheetTab(tab, tab == selected, Modifier) { onSelect(tab) } }
         }
+    }
+}
+
+@Composable
+private fun SportsSheetTab(tab: LiveTvSportsSheetTab, isSelected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val tokens = MaterialTheme.nuvio
+    val isWatchCall = tab == LiveTvSportsSheetTab.Watch && !isSelected
+    val color = when {
+        isWatchCall -> tokens.colors.onAccent
+        isSelected -> tokens.colors.textPrimary
+        else -> tokens.colors.textSecondary
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                when {
+                    isWatchCall -> tokens.colors.accent
+                    isSelected -> tokens.colors.overlaySelected
+                    else -> Color.Transparent
+                },
+            )
+            .clickable(onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        if (isWatchCall) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = stringResource(
+                when (tab) {
+                    LiveTvSportsSheetTab.Watch -> Res.string.live_tv_sports_hub_watch
+                    LiveTvSportsSheetTab.Overview -> Res.string.live_tv_sports_game_overview
+                    LiveTvSportsSheetTab.Plays -> Res.string.live_tv_sports_game_plays
+                    LiveTvSportsSheetTab.Players -> Res.string.live_tv_sports_game_players
+                    LiveTvSportsSheetTab.Stats -> Res.string.live_tv_sports_hub_team_stats
+                    LiveTvSportsSheetTab.Table -> Res.string.live_tv_sports_hub_table
+                },
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -201,7 +223,7 @@ private fun SportsPeriodTable(event: LiveTvSportsEvent, periods: LiveTvSportsPer
 }
 
 @Composable
-private fun SportsTapNote(text: String, onClick: () -> Unit) {
+internal fun SportsTapNote(text: String, onClick: () -> Unit) {
     Text(
         text = text,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -211,55 +233,32 @@ private fun SportsTapNote(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SportsStatsTab(event: LiveTvSportsEvent, hideScores: Boolean) {
-    var isRevealed by remember(event.key) { mutableStateOf(false) }
-    var result by remember(event.key) { mutableStateOf<Result<LiveTvSportsDetails>?>(null) }
-    var attempt by remember(event.key) { mutableStateOf(0) }
-    val isHidden = hideScores && !isRevealed && event.state != LiveTvSportsState.Upcoming
-    LaunchedEffect(event.key, event.state, attempt, isHidden) {
-        if (isHidden) return@LaunchedEffect
-        result = LiveTvSportsDetailsRepository.details(event)
-        while (event.state == LiveTvSportsState.Live) {
-            delay(LIVE_REFRESH_MILLIS)
-            result = LiveTvSportsDetailsRepository.details(event)
-        }
-    }
-    val current = result
-    val details = current?.getOrNull()?.forState(event.state)
-    when {
-        isHidden -> SportsTapNote(stringResource(Res.string.live_tv_sports_hub_spoiler)) { isRevealed = true }
-        current == null -> SportsLoading()
-        details == null -> SportsTapNote(stringResource(Res.string.live_tv_sports_hub_details_failed)) {
-            result = null
-            attempt++
-        }
-        details.isEmpty -> SportsSheetNote(stringResource(Res.string.live_tv_sports_hub_no_stats))
-        else -> SportsDetailsContent(event, details)
-    }
+internal fun SportsTeamStatsTab(event: LiveTvSportsEvent, stats: List<LiveTvSportsStat>) {
+    SportsSidesHeader(event)
+    stats.forEach { stat -> SportsStatRow(stat) }
 }
 
 @Composable
-private fun SportsDetailsContent(event: LiveTvSportsEvent, details: LiveTvSportsDetails) {
+internal fun SportsOverviewTab(event: LiveTvSportsEvent, details: LiveTvSportsDetails, onPlayer: (LiveTvSportsAthlete) -> Unit) {
     val tokens = MaterialTheme.nuvio
+    if (details.isEmpty) SportsSheetNote(stringResource(Res.string.live_tv_sports_hub_no_stats))
     if (details.periods != null) SportsPeriodTable(event, details.periods)
     if (details.moments.isNotEmpty()) {
         SportsSheetSection(stringResource(Res.string.live_tv_sports_hub_timeline))
         details.moments.forEach { moment -> SportsMomentRow(event, moment) }
     }
-    if (details.stats.isNotEmpty()) {
-        SportsSheetSection(stringResource(Res.string.live_tv_sports_hub_team_stats))
-        SportsSidesHeader(event)
-        details.stats.forEach { stat -> SportsStatRow(stat) }
-    }
+    if (details.homeWinChance != null && event.state != LiveTvSportsState.Finished) SportsWinChance(event, details.homeWinChance)
     if (details.leaders.isNotEmpty()) {
         SportsSheetSection(stringResource(Res.string.live_tv_sports_hub_key_players))
-        if (details.stats.isEmpty()) SportsSidesHeader(event)
-        details.leaders.forEach { row -> SportsLeaderRow(row) }
+        SportsSidesHeader(event)
+        details.leaders.forEach { row -> SportsLeaderRow(row, onPlayer) }
     }
     if (details.lineups.isNotEmpty()) {
         SportsSheetSection(stringResource(Res.string.live_tv_sports_hub_lineups))
-        SportsLineups(event, details.lineups)
+        SportsLineups(event, details.lineups, onPlayer)
     }
+    details.series?.let { SportsSeries(it) }
+    if (details.injuries.isNotEmpty()) SportsInjuries(event, details.injuries, onPlayer)
     if (details.awayForm.isNotEmpty() || details.homeForm.isNotEmpty()) {
         SportsSheetSection(stringResource(Res.string.live_tv_sports_hub_form))
         event.competitors.forEach { competitor ->
@@ -421,7 +420,7 @@ private fun SportsStatValue(value: String, isAhead: Boolean, align: TextAlign) {
 }
 
 @Composable
-private fun SportsLeaderRow(row: LiveTvSportsLeaderRow) {
+private fun SportsLeaderRow(row: LiveTvSportsLeaderRow, onPlayer: (LiveTvSportsAthlete) -> Unit) {
     val tokens = MaterialTheme.nuvio
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
@@ -435,39 +434,48 @@ private fun SportsLeaderRow(row: LiveTvSportsLeaderRow) {
             textAlign = TextAlign.Center,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SportsLeaderCell(row.away, TextAlign.Start, Modifier.weight(1f))
-            SportsLeaderCell(row.home, TextAlign.End, Modifier.weight(1f))
+            SportsLeaderCell(row.away, TextAlign.Start, Modifier.weight(1f), onPlayer)
+            SportsLeaderCell(row.home, TextAlign.End, Modifier.weight(1f), onPlayer)
         }
     }
 }
 
 @Composable
-private fun SportsLeaderCell(leader: LiveTvSportsLeader?, align: TextAlign, modifier: Modifier) {
+private fun SportsLeaderCell(leader: LiveTvSportsLeader?, align: TextAlign, modifier: Modifier, onPlayer: (LiveTvSportsAthlete) -> Unit) {
     val tokens = MaterialTheme.nuvio
-    Column(modifier) {
-        Text(
-            text = leader?.name ?: "–",
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = tokens.colors.textPrimary,
-            textAlign = align,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (leader != null) {
+    val athlete = leader?.athlete
+    Row(
+        modifier = modifier.clickable(enabled = athlete?.id != null) { athlete?.let(onPlayer) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (athlete != null && align == TextAlign.Start) SportsPhoto(athlete, 34.dp)
+        Column(Modifier.weight(1f)) {
             Text(
-                text = leader.value,
+                text = leader?.name ?: "–",
                 modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.colors.textSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.textPrimary,
                 textAlign = align,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (leader != null) {
+                Text(
+                    text = leader.value,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.textSecondary,
+                    textAlign = align,
+                )
+            }
         }
+        if (athlete != null && align == TextAlign.End) SportsPhoto(athlete, 34.dp)
     }
 }
 
 @Composable
-private fun SportsLineups(event: LiveTvSportsEvent, lineups: List<LiveTvSportsLineup>) {
+private fun SportsLineups(event: LiveTvSportsEvent, lineups: List<LiveTvSportsLineup>, onPlayer: (LiveTvSportsAthlete) -> Unit) {
     val tokens = MaterialTheme.nuvio
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
@@ -483,7 +491,13 @@ private fun SportsLineups(event: LiveTvSportsEvent, lineups: List<LiveTvSportsLi
                     fontWeight = FontWeight.SemiBold,
                 )
                 lineup.starters.forEach { player ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = player.athlete?.id != null) { player.athlete?.let(onPlayer) }
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
                             text = player.number.orEmpty(),
                             modifier = Modifier.width(22.dp),
@@ -676,7 +690,7 @@ private fun SportsTable(
 }
 
 @Composable
-private fun SportsTableCell(text: String, width: Dp, color: Color, weight: FontWeight) {
+internal fun SportsTableCell(text: String, width: Dp, color: Color, weight: FontWeight) {
     Text(
         text = text,
         modifier = Modifier.width(width),

@@ -81,7 +81,7 @@ class LiveTvSportsStreamsTest {
     @Test
     fun watchIsTheLastTab() {
         fun tabs(id: String) = liveTvSportsLeagues.first { it.id == id }.sheetTabs()
-        assertEquals(listOf(LiveTvSportsSheetTab.Stats, LiveTvSportsSheetTab.Table, LiveTvSportsSheetTab.Watch), tabs("nba"))
+        assertEquals(LiveTvSportsSheetTab.entries.toList(), tabs("nba"))
         assertEquals(listOf(LiveTvSportsSheetTab.Table, LiveTvSportsSheetTab.Watch), tabs("f1"))
         assertEquals(listOf(LiveTvSportsSheetTab.Watch), tabs("atp"))
     }

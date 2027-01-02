@@ -24,11 +24,11 @@ data class LiveTvSportsStat(
     val awayShare: Float,
 )
 
-data class LiveTvSportsLeader(val name: String, val value: String)
+data class LiveTvSportsLeader(val name: String, val value: String, val athlete: LiveTvSportsAthlete? = null)
 
 data class LiveTvSportsLeaderRow(val label: String, val away: LiveTvSportsLeader?, val home: LiveTvSportsLeader?)
 
-data class LiveTvSportsPlayer(val number: String?, val name: String)
+data class LiveTvSportsPlayer(val number: String?, val name: String, val athlete: LiveTvSportsAthlete? = null)
 
 data class LiveTvSportsLineup(
     val isHome: Boolean,
@@ -51,13 +51,18 @@ data class LiveTvSportsDetails(
     val attendance: String? = null,
     val referee: String? = null,
     val videos: List<LiveTvSportsVideo> = emptyList(),
+    val boxes: List<LiveTvSportsBox> = emptyList(),
+    val plays: List<LiveTvSportsPlayGroup> = emptyList(),
+    val injuries: List<LiveTvSportsInjury> = emptyList(),
+    val series: LiveTvSportsSeries? = null,
+    val homeWinChance: Int? = null,
 ) {
     val isEmpty: Boolean
         get() = periods == null && moments.isEmpty() && stats.isEmpty() && leaders.isEmpty() && lineups.isEmpty() &&
-            awayForm.isEmpty() && homeForm.isEmpty() && venue == null
+            awayForm.isEmpty() && homeForm.isEmpty() && venue == null && injuries.isEmpty() && series == null && homeWinChance == null
 
     fun forState(state: LiveTvSportsState): LiveTvSportsDetails =
-        if (state == LiveTvSportsState.Upcoming) copy(periods = null, moments = emptyList(), stats = emptyList()) else this
+        if (state == LiveTvSportsState.Upcoming) copy(periods = null, moments = emptyList(), stats = emptyList(), boxes = emptyList(), plays = emptyList()) else this
 }
 
 private const val MAX_STATS = 10
@@ -109,6 +114,11 @@ internal fun parseEspnDetails(root: JsonObject, league: LiveTvSportsLeague): Liv
             ?.reversed()?.chunked(3)?.joinToString(".")?.reversed(),
         referee = info?.list("officials")?.firstOrNull { it.child("position")?.text("name") == "Referee" }?.text("displayName"),
         videos = part { parseEspnVideos(root) },
+        boxes = part { parseEspnBoxes(root, league.category, sides.homeId) },
+        plays = part { parseEspnPlays(root, league.category, sides::isHome) },
+        injuries = part { parseEspnInjuries(root, sides::isHome) },
+        series = runCatching { parseEspnSeries(root) }.getOrNull(),
+        homeWinChance = runCatching { parseEspnWinChance(root) }.getOrNull(),
     )
 }
 
@@ -290,7 +300,8 @@ private fun leaders(root: JsonObject, sides: GameSides): List<LiveTvSportsLeader
             val top = category.list("leaders").firstOrNull() ?: return@mapNotNull null
             val name = top.child("athlete")?.let { it.text("shortName") ?: it.text("displayName") } ?: return@mapNotNull null
             val value = top.text("displayValue") ?: return@mapNotNull null
-            (category.text("displayName") ?: return@mapNotNull null) to LiveTvSportsLeader(name, value)
+            (category.text("displayName") ?: return@mapNotNull null) to
+                LiveTvSportsLeader(name, value, top.child("athlete")?.let { parseEspnAthlete(it) })
         }.toMap(LinkedHashMap())
     }
     val away = byTeam[sides.awayId].orEmpty()
@@ -302,7 +313,11 @@ private fun lineups(root: JsonObject): List<LiveTvSportsLineup> = root.list("ros
     val players = team.list("roster")
     fun read(filter: (JsonObject) -> Boolean) = players.filter(filter).mapNotNull { player ->
         val athlete = player.child("athlete") ?: return@mapNotNull null
-        LiveTvSportsPlayer(player.text("jersey"), athlete.text("displayName") ?: return@mapNotNull null)
+        LiveTvSportsPlayer(
+            number = player.text("jersey"),
+            name = athlete.text("displayName") ?: return@mapNotNull null,
+            athlete = parseEspnAthlete(athlete, player.text("jersey"), player.child("position")?.text("displayName")),
+        )
     }
     val starters = read { it.text("starter") == "true" }
     if (starters.isEmpty()) return@mapNotNull null

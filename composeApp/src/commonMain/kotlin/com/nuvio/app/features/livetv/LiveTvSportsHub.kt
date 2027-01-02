@@ -434,14 +434,17 @@ internal fun LiveTvGroupHeader(
 }
 
 @Composable
-internal fun SportsLogo(url: String?, size: Dp, fallback: ImageVector = Icons.Rounded.EmojiEvents) {
-    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+internal fun SportsLogo(url: String?, size: Dp, modifier: Modifier = Modifier, fallback: ImageVector = Icons.Rounded.EmojiEvents) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         if (!url.isNullOrBlank()) {
+            // Not every team has a logo for dark screens.
+            var isMissing by remember(url) { mutableStateOf(false) }
             AsyncImage(
-                model = url,
+                model = if (isMissing) url.replace("/500-dark/", "/500/") else url,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
+                onError = { isMissing = true },
             )
         } else {
             Icon(
