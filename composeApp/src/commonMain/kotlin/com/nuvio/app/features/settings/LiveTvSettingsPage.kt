@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.livetv.LiveTvEpgSource
 import com.nuvio.app.features.livetv.LiveTvGuideSearchResult
+import com.nuvio.app.features.livetv.LiveTvGuideUse
+import com.nuvio.app.features.livetv.LiveTvPlaylistGuide
 import com.nuvio.app.features.livetv.LiveTvPlaylist
 import com.nuvio.app.features.livetv.LiveTvPlaylistType
 import com.nuvio.app.features.livetv.LiveTvRepository
@@ -54,6 +56,14 @@ import nuvio.composeapp.generated.resources.live_tv_find_guides_failed
 import nuvio.composeapp.generated.resources.live_tv_find_guides_found
 import nuvio.composeapp.generated.resources.live_tv_find_guides_none
 import nuvio.composeapp.generated.resources.live_tv_find_guides_searching
+import nuvio.composeapp.generated.resources.live_tv_guide_checking
+import nuvio.composeapp.generated.resources.live_tv_guide_covered
+import nuvio.composeapp.generated.resources.live_tv_guide_failed
+import nuvio.composeapp.generated.resources.live_tv_guide_from_playlist
+import nuvio.composeapp.generated.resources.live_tv_guide_none
+import nuvio.composeapp.generated.resources.live_tv_guide_removed
+import nuvio.composeapp.generated.resources.live_tv_guide_use_again
+import nuvio.composeapp.generated.resources.live_tv_guide_used
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_add
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_auto_description
 import nuvio.composeapp.generated.resources.live_tv_settings_epg_auto_title
@@ -296,6 +306,10 @@ private fun LiveTvEpgSettingsRow(
     var draftUrl by rememberSaveable { mutableStateOf("") }
     val normalizedName = draftName.trim()
     val normalizedUrl = draftUrl.trim()
+    var addedUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val guideUses by LiveTvRepository.guideUses.collectAsState()
+    val playlistGuides by LiveTvRepository.playlistGuides.collectAsState()
+    val ownGuides = uiState.epgSources.filterNot { it.isRemovedPlaylistGuide }
     val matchedChannelCount = uiState.channels.count { channel -> !uiState.epgPrograms[channel.id].isNullOrEmpty() }
 
     Column(
@@ -374,6 +388,7 @@ private fun LiveTvEpgSettingsRow(
             Button(
                 onClick = {
                     LiveTvRepository.addEpgSource(normalizedName.takeIf(String::isNotBlank), normalizedUrl)
+                    addedUrl = normalizedUrl
                     draftName = ""
                     draftUrl = ""
                 },
@@ -387,6 +402,10 @@ private fun LiveTvEpgSettingsRow(
             ) {
                 Text(stringResource(Res.string.live_tv_settings_epg_refresh))
             }
+        }
+
+        addedUrl?.takeIf { url -> ownGuides.any { it.url == url && it.isEnabled } }?.let { url ->
+            LiveTvGuideUseText(guideUses[url], isLoading = uiState.isEpgLoading)
         }
 
         when {
@@ -419,7 +438,7 @@ private fun LiveTvEpgSettingsRow(
             fontWeight = FontWeight.Medium,
         )
 
-        if (uiState.epgSources.isEmpty()) {
+        if (ownGuides.isEmpty() && playlistGuides.isEmpty()) {
             Text(
                 text = stringResource(Res.string.live_tv_settings_epg_none),
                 style = MaterialTheme.typography.bodyMedium,
@@ -427,9 +446,14 @@ private fun LiveTvEpgSettingsRow(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                uiState.epgSources.forEach { source ->
+                playlistGuides.forEach { guide ->
+                    LiveTvPlaylistGuideRow(guide, guideUses[guide.key], uiState.isEpgLoading)
+                }
+                ownGuides.forEach { source ->
                     LiveTvEpgSourceRow(
                         source = source,
+                        use = guideUses[source.url],
+                        isLoading = uiState.isEpgLoading,
                         onEnabledChanged = { isEnabled -> LiveTvRepository.setEpgSourceEnabled(source.id, isEnabled) },
                         onRemove = { LiveTvRepository.removeEpgSource(source.id) },
                     )
@@ -464,9 +488,56 @@ private fun LiveTvFindGuides(uiState: LiveTvUiState) {
     }
 }
 
+/** What a guide is worth. Nothing until it is known, so a guide never looks useless before it was read. */
+@Composable
+private fun LiveTvGuideUseText(use: LiveTvGuideUse?, isLoading: Boolean) {
+    val text = when {
+        use == null -> if (isLoading) stringResource(Res.string.live_tv_guide_checking) else return
+        use.isFailed -> stringResource(Res.string.live_tv_guide_failed)
+        use.channelCount == 0 -> stringResource(Res.string.live_tv_guide_none)
+        use.usedCount == 0 -> stringResource(Res.string.live_tv_guide_covered, use.channelCount)
+        else -> stringResource(Res.string.live_tv_guide_used, use.channelCount)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = when {
+            use == null -> MaterialTheme.colorScheme.onSurfaceVariant
+            use.isFailed || use.channelCount == 0 -> MaterialTheme.colorScheme.error
+            use.usedCount == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> LiveTvPlaylistEnabledColor
+        },
+    )
+}
+
+@Composable
+private fun LiveTvPlaylistGuideRow(guide: LiveTvPlaylistGuide, use: LiveTvGuideUse?, isLoading: Boolean) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = guide.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (guide.isRemoved) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(if (guide.isRemoved) Res.string.live_tv_guide_removed else Res.string.live_tv_guide_from_playlist),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!guide.isRemoved) LiveTvGuideUseText(use, isLoading)
+        TextButton(onClick = { LiveTvRepository.setPlaylistGuideRemoved(guide, isRemoved = !guide.isRemoved) }) {
+            Text(stringResource(if (guide.isRemoved) Res.string.live_tv_guide_use_again else Res.string.action_remove))
+        }
+    }
+}
+
 @Composable
 private fun LiveTvEpgSourceRow(
     source: LiveTvEpgSource,
+    use: LiveTvGuideUse?,
+    isLoading: Boolean,
     onEnabledChanged: (Boolean) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -529,6 +600,7 @@ private fun LiveTvEpgSourceRow(
                 onCheckedChange = onEnabledChanged,
             )
         }
+        if (source.isEnabled) LiveTvGuideUseText(use, isLoading)
         TextButton(onClick = onRemove) {
             Text(stringResource(Res.string.action_remove))
         }

@@ -119,6 +119,16 @@ internal fun matchEpgToChannels(
     return result
 }
 
+/** What each guide is worth, best first as in [matchEpgToChannels]. [programs] is what the channels ended up with. */
+internal fun liveTvGuideUses(
+    channels: List<LiveTvChannel>,
+    guides: List<Pair<String, LiveTvEpgGuide>>,
+    programs: Map<String, List<LiveTvEpgProgram>>,
+): Map<String, LiveTvGuideUse> = guides.associate { (key, guide) ->
+    val own = matchEpgToChannels(channels, listOf(guide))
+    key to LiveTvGuideUse(channelCount = own.size, usedCount = own.count { (id, list) -> programs[id] === list })
+}
+
 internal fun List<LiveTvEpgProgram>.currentProgram(nowMillis: Long): LiveTvEpgProgram? =
     firstOrNull { it.isAiringAt(nowMillis) }
 

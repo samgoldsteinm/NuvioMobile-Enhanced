@@ -1,6 +1,7 @@
 package com.nuvio.app.features.livetv
 
 import com.nuvio.app.features.player.PlaybackDrm
+import kotlinx.serialization.Serializable
 
 data class LiveTvChannel(
     val id: String,
@@ -53,7 +54,29 @@ data class LiveTvEpgSource(
 ) {
     /** Added by the search for free guides. Used after the guides of the playlists themselves. */
     val isFound: Boolean get() = id.startsWith("found:")
+
+    /** Not a guide of its own: remembers that the user removed the guide of a playlist, which would otherwise come back. */
+    val isRemovedPlaylistGuide: Boolean get() = id.startsWith("off:")
 }
+
+/** A guide that came with a playlist or portal. */
+data class LiveTvPlaylistGuide(
+    /** Its address, or a fixed word for a portal, whose address holds the login. */
+    val key: String,
+    val name: String,
+    val isRemoved: Boolean,
+)
+
+/** What one guide is worth for the channels. */
+@Serializable
+data class LiveTvGuideUse(
+    /** Channels it has programs for. */
+    val channelCount: Int = 0,
+    /** Those of them that no earlier guide covers. */
+    val usedCount: Int = 0,
+    /** It could not be loaded, which says nothing about its channels. */
+    val isFailed: Boolean = false,
+)
 
 data class LiveTvGuideSearch(
     val isSearching: Boolean = false,

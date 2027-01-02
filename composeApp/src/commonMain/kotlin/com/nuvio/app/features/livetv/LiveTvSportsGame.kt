@@ -245,7 +245,7 @@ internal fun parseEspnPlays(root: JsonObject, category: LiveTvSportsCategory, is
             LiveTvSportsCategory.Hockey -> type !in skippedHockeyPlays
             else -> true
         }
-    }
+    }.let { if (category == LiveTvSportsCategory.Baseball) it.withoutRepeatedRuns() else it }
     return plays.groupBy { periodTitle(it.child("period"), category) }
         .map { (title, members) ->
             LiveTvSportsPlayGroup(title, null, null, members.mapNotNull { readPlay(it, category, isHome) }.distinct().asReversed())

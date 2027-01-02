@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_guide_used">Panduan ini punya program untuk %1$d saluran Anda.</string>
+    <string name="live_tv_guide_none">Panduan ini tidak memuat satu pun saluran Anda. Anda dapat menghapusnya.</string>
+    <string name="live_tv_guide_covered">Memuat %1$d saluran Anda, tetapi panduan lain sudah mencakupnya.</string>
+    <string name="live_tv_guide_failed">Panduan ini tidak dapat dimuat.</string>
+    <string name="live_tv_guide_checking">Memeriksa panduan ini…</string>
+    <string name="live_tv_guide_from_playlist">Berasal dari playlist Anda</string>
+    <string name="live_tv_guide_removed">Dihapus</string>
+    <string name="live_tv_guide_use_again">Gunakan lagi</string>
+</resources>

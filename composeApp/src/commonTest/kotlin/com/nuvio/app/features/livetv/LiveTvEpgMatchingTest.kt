@@ -47,6 +47,18 @@ class LiveTvEpgMatchingTest {
     }
 
     @Test
+    fun aGuideIsWorthTheChannelsThatNoOtherGuideHas() {
+        val channels = listOf(channel("CBS"), channel("Golf"), channel("Fox"))
+        val guides = listOf("first" to guide("1" to "CBS"), "same" to guide("2" to "CBS"), "more" to guide("3" to "CBS", "4" to "Golf"), "other" to guide("5" to "Polo"))
+        val uses = liveTvGuideUses(channels, guides, matchEpgToChannels(channels, guides.map { it.second }))
+
+        assertEquals(LiveTvGuideUse(channelCount = 1, usedCount = 1), uses["first"])
+        assertEquals(LiveTvGuideUse(channelCount = 1, usedCount = 0), uses["same"])
+        assertEquals(LiveTvGuideUse(channelCount = 2, usedCount = 1), uses["more"])
+        assertEquals(LiveTvGuideUse(), uses["other"])
+    }
+
+    @Test
     fun plusIsPartOfTheName() {
         assertNotEquals(normalizeEpgChannelName("ESPN"), normalizeEpgChannelName("US: ESPN+ HD"))
         assertEquals(normalizeEpgChannelName("Canal Plus"), normalizeEpgChannelName("Canal+"))

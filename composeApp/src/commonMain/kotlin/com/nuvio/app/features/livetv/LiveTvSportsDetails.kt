@@ -171,8 +171,19 @@ private fun moments(root: JsonObject, league: LiveTvSportsLeague, sides: GameSid
     LiveTvSportsCategory.Basketball, LiveTvSportsCategory.Volleyball -> emptyList()
     else -> root.list("scoringPlays").ifEmpty { root.list("plays").filter { it.text("scoringPlay") == "true" } }
         .filterNot { it.text("text").orEmpty().startsWith("Pitch ") }
+        .let { if (league.category == LiveTvSportsCategory.Baseball) it.withoutRepeatedRuns() else it }
         .mapNotNull { scoringMoment(it, league.category, sides) }
 }.takeLast(MAX_MOMENTS)
+
+/** ESPN lists a run on a wild pitch twice: as the pitch and as the result. Every other run changes the score. */
+internal fun List<JsonObject>.withoutRepeatedRuns(): List<JsonObject> {
+    val seen = HashSet<List<String?>>()
+    return filter { play ->
+        val period = play.child("period")
+        val score = listOf(play.text("awayScore"), play.text("homeScore"))
+        play.text("scoringPlay") != "true" || null in score || seen.add(score + period?.text("number") + period?.text("type"))
+    }
+}
 
 private fun soccerMoment(event: JsonObject, sides: GameSides): LiveTvSportsMoment? {
     val type = event.child("type")?.text("text").orEmpty()

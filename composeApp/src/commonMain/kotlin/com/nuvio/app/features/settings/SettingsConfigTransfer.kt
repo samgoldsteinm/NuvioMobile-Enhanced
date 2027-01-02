@@ -530,7 +530,7 @@ internal object SettingsConfigTransfer {
             put(
                 "epg_sources",
                 buildJsonArray {
-                    state.epgSources.forEach { source ->
+                    state.epgSources.filterNot { it.isRemovedPlaylistGuide }.forEach { source ->
                         add(
                             buildJsonObject {
                                 put("name", source.name)
