@@ -127,7 +127,7 @@ fun NuvioModalBottomSheet(
             contentColor = contentColor,
             showDragHandle = showDragHandle,
             fullHeight = fullHeight,
-            content = content,
+            content = sheetContent,
         )
     } else {
         val tokens = MaterialTheme.nuvio
