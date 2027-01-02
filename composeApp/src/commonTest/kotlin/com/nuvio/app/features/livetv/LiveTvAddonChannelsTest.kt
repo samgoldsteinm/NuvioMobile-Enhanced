@@ -5,6 +5,7 @@ import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamProxyHeaders
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -90,8 +91,39 @@ class LiveTvAddonChannelsTest {
             }
         }
         assertEquals(listOf("A", "B", "C"), result.channels.map { it.name })
-        assertEquals(3, asked.size)
+        // One page, then two, then four at once.
+        assertEquals(7, asked.size)
         assertTrue(result.failedAddonNames.isEmpty())
+    }
+
+    @Test
+    fun aLongListLoadsSeveralPagesAtOnceAndKeepsWhatArrived() = runTest {
+        val catalog = liveTvAddonCatalogs(
+            listOf(addon("""{"type":"tv","id":"all","name":"All","extra":[{"name":"skip"}]}""")),
+        )
+        var running = 0
+        var most = 0
+        val sizes = mutableListOf<Int>()
+        fun page(url: String): String {
+            val skip = Regex("skip=(\\d+)").find(url)?.groupValues?.get(1)?.toInt() ?: 0
+            return (skip until minOf(skip + 100, 1_250)).joinToString(",", """{"metas":[""", "]}") { """{"id":"c$it","name":"📺 C $it","logo":"l","poster":"p$it"}""" }
+        }
+        val all = loadLiveTvAddonChannels(catalog, emptyList(), { sizes += it.size }) { url ->
+            running++
+            most = maxOf(most, running)
+            delay(200)
+            running--
+            page(url)
+        }
+        assertEquals(1_250, all.channels.size)
+        assertEquals((0 until 1_250).map { "C $it" }, all.channels.map { it.name })
+        assertEquals("p7", all.channels[7].logoUrl)
+        assertEquals(4, most)
+        assertEquals(1_250, sizes.last())
+
+        val part = loadLiveTvAddonChannels(catalog, all.channels.takeLast(1)) { url -> if ("skip=700" in url) error("busy") else page(url) }
+        assertEquals(701, part.channels.size)
+        assertEquals(listOf("My TV"), part.failedAddonNames)
     }
 
     @Test

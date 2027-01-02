@@ -204,23 +204,7 @@ fun LiveTvEpgGuideSheet(
                     .background(tokens.colors.surfaceCard),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!channel.logoUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = channel.logoUrl,
-                        contentDescription = channel.name,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(6.dp),
-                        contentScale = ContentScale.Fit,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = tokens.colors.textMuted,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+                LiveTvChannelPicture(channel, padding = 6.dp, iconSize = 24.dp, iconTint = tokens.colors.textMuted)
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -233,7 +217,7 @@ fun LiveTvEpgGuideSheet(
                     maxLines = 1,
                 )
                 Text(
-                    text = channel.name,
+                    text = channel.shownName,
                     style = MaterialTheme.typography.titleMedium,
                     color = tokens.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,

@@ -31,9 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.times
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.nuvio
@@ -43,17 +48,42 @@ import org.jetbrains.compose.resources.stringResource
 
 internal const val LIVE_TV_GUIDE_SLOT_MILLIS = 30L * 60L * 1000L
 internal const val LIVE_TV_GUIDE_WINDOW_MILLIS = 12L * 60L * 60L * 1000L
-internal val LiveTvGuideDpPerMinute = 4.dp
-internal val LiveTvGuideChannelColumnWidth = 96.dp
-private val LiveTvGuideRowHeight = 64.dp
 private val LiveTvGuideBlockGap = 3.dp
+private val LiveTvGuideWideFrom = 700.dp
+
+/**
+ * How big the guide is drawn: what the user chose, on a phone or on a wide screen. A name gets two full
+ * lines, also with the larger text of the phone's own settings ([fontScale]).
+ */
+internal data class LiveTvGuideMetrics(val scale: Float, val isWide: Boolean, val fontScale: Float) {
+    val dpPerMinute: Dp get() = (if (isWide) 6.dp else 4.5.dp) * scale
+
+    /** On a phone the programs need the rest of the screen. */
+    val channelColumnWidth: Dp get() = if (isWide) 250.dp * scale else 116.dp * minOf(scale, 1.2f)
+    val logoWidth: Dp get() = (if (isWide) 76.dp else 60.dp) * scale
+    val logoHeight: Dp get() = (if (isWide) 48.dp else 36.dp) * scale
+    val nameSize: TextUnit get() = (if (isWide) 16.sp else 12.sp) * minOf(scale, if (isWide) 2f else 1.25f)
+    val nameLine: TextUnit get() = nameSize * 1.2f
+    val titleSize: TextUnit get() = (if (isWide) 17.sp else 15.sp) * scale
+    val timeSize: TextUnit get() = (if (isWide) 14.sp else 12.sp) * scale
+    private val nameHeight: Dp get() = (nameLine.value * fontScale * 2).dp
+    val rowHeight: Dp get() = if (isWide) maxOf(logoHeight, nameHeight) + 20.dp * scale else logoHeight + nameHeight + 16.dp
+
+    fun width(millis: Long): Dp = dpPerMinute * (millis / 60_000f)
+
+    val timelineWidth: Dp get() = width(LIVE_TV_GUIDE_WINDOW_MILLIS)
+}
+
+@Composable
+internal fun rememberLiveTvGuideMetrics(size: LiveTvGuideSize, screenWidth: Dp): LiveTvGuideMetrics {
+    val fontScale = LocalDensity.current.fontScale
+    return remember(size, screenWidth >= LiveTvGuideWideFrom, fontScale) {
+        LiveTvGuideMetrics(size.scale, screenWidth >= LiveTvGuideWideFrom, fontScale)
+    }
+}
 
 internal fun liveTvGuideWindowStart(nowMillis: Long): Long =
     (nowMillis / LIVE_TV_GUIDE_SLOT_MILLIS) * LIVE_TV_GUIDE_SLOT_MILLIS - LIVE_TV_GUIDE_SLOT_MILLIS
-
-private fun minutesToDp(millis: Long): Dp = LiveTvGuideDpPerMinute * (millis / 60_000f)
-
-private val LiveTvGuideTimelineWidth: Dp get() = minutesToDp(LIVE_TV_GUIDE_WINDOW_MILLIS)
 
 internal fun liveTvGuideHasPrograms(programs: List<LiveTvEpgProgram>?, windowStart: Long): Boolean {
     val windowEnd = windowStart + LIVE_TV_GUIDE_WINDOW_MILLIS
@@ -74,6 +104,7 @@ internal fun liveTvGuideChannels(
 
 @Composable
 internal fun LiveTvGuideTimeRuler(
+    metrics: LiveTvGuideMetrics,
     scrollState: ScrollState,
     windowStart: Long,
     nowMillis: Long,
@@ -82,9 +113,9 @@ internal fun LiveTvGuideTimeRuler(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp),
+            .height(28.dp * metrics.scale.coerceAtLeast(1f)),
     ) {
-        Box(modifier = Modifier.width(LiveTvGuideChannelColumnWidth))
+        Box(modifier = Modifier.width(metrics.channelColumnWidth))
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -93,7 +124,7 @@ internal fun LiveTvGuideTimeRuler(
         ) {
             Box(
                 modifier = Modifier
-                    .width(LiveTvGuideTimelineWidth)
+                    .width(metrics.timelineWidth)
                     .fillMaxHeight(),
             ) {
                 val slots = (LIVE_TV_GUIDE_WINDOW_MILLIS / LIVE_TV_GUIDE_SLOT_MILLIS).toInt()
@@ -101,26 +132,26 @@ internal fun LiveTvGuideTimeRuler(
                     val slotStart = windowStart + index * LIVE_TV_GUIDE_SLOT_MILLIS
                     Text(
                         text = formatLocalTime(slotStart),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = metrics.timeSize, lineHeight = metrics.timeSize * 1.3f),
                         color = tokens.colors.textMuted,
                         modifier = Modifier
-                            .offset(x = minutesToDp(slotStart - windowStart))
+                            .offset(x = metrics.width(slotStart - windowStart))
                             .align(Alignment.CenterStart)
                             .padding(start = 4.dp),
                     )
                 }
-                LiveTvGuideNowLine(windowStart = windowStart, nowMillis = nowMillis)
+                LiveTvGuideNowLine(metrics = metrics, windowStart = windowStart, nowMillis = nowMillis)
             }
         }
     }
 }
 
 @Composable
-private fun LiveTvGuideNowLine(windowStart: Long, nowMillis: Long) {
+private fun LiveTvGuideNowLine(metrics: LiveTvGuideMetrics, windowStart: Long, nowMillis: Long) {
     if (nowMillis < windowStart || nowMillis > windowStart + LIVE_TV_GUIDE_WINDOW_MILLIS) return
     Box(
         modifier = Modifier
-            .offset(x = minutesToDp(nowMillis - windowStart))
+            .offset(x = metrics.width(nowMillis - windowStart))
             .width(2.dp)
             .fillMaxHeight()
             .background(MaterialTheme.nuvio.colors.accent),
@@ -128,6 +159,7 @@ private fun LiveTvGuideNowLine(windowStart: Long, nowMillis: Long) {
 }
 
 internal fun LazyListScope.liveTvGuideRows(
+    metrics: LiveTvGuideMetrics,
     channels: List<LiveTvChannel>,
     epgPrograms: Map<String, List<LiveTvEpgProgram>>,
     scrollState: ScrollState,
@@ -138,6 +170,7 @@ internal fun LazyListScope.liveTvGuideRows(
 ) {
     itemsIndexed(channels, key = { _, channel -> "guide:${channel.id}" }) { index, channel ->
         LiveTvGuideRow(
+            metrics = metrics,
             channel = channel,
             programs = epgPrograms[channel.id].orEmpty(),
             scrollState = scrollState,
@@ -152,6 +185,7 @@ internal fun LazyListScope.liveTvGuideRows(
 
 @Composable
 private fun LiveTvGuideRow(
+    metrics: LiveTvGuideMetrics,
     channel: LiveTvChannel,
     programs: List<LiveTvEpgProgram>,
     scrollState: ScrollState,
@@ -166,52 +200,33 @@ private fun LiveTvGuideRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(LiveTvGuideRowHeight)
+            .height(metrics.rowHeight)
             .padding(vertical = 3.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .width(LiveTvGuideChannelColumnWidth)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onChannelClick)
-                .padding(end = 6.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 52.dp, height = 32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LiveTvTileColor),
-                contentAlignment = Alignment.Center,
+        val channelModifier = Modifier
+            .width(metrics.channelColumnWidth)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onChannelClick)
+            .padding(end = 6.dp)
+        if (metrics.isWide) {
+            Row(
+                modifier = channelModifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!channel.logoUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = channel.logoUrl,
-                        contentDescription = channel.name,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(3.dp),
-                        contentScale = ContentScale.Fit,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = tokens.colors.textMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                LiveTvGuideLogo(channel, metrics)
+                LiveTvGuideChannelName(channel, metrics, Modifier.weight(1f))
             }
-            Text(
-                text = remember(channel.name) { liveTvChannelLabel(channel.name).name },
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp),
-            )
+        } else {
+            Column(
+                modifier = channelModifier,
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LiveTvGuideLogo(channel, metrics)
+                LiveTvGuideChannelName(channel, metrics, Modifier.padding(top = 3.dp))
+            }
         }
         if (!liveTvGuideHasPrograms(programs, windowStart)) {
             Box(
@@ -226,7 +241,7 @@ private fun LiveTvGuideRow(
             ) {
                 Text(
                     text = stringResource(Res.string.live_tv_guide_no_listings),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = metrics.titleSize, lineHeight = metrics.titleSize * 1.25f),
                     color = tokens.colors.textMuted,
                     maxLines = 1,
                 )
@@ -241,20 +256,20 @@ private fun LiveTvGuideRow(
         ) {
             Box(
                 modifier = Modifier
-                    .width(LiveTvGuideTimelineWidth)
+                    .width(metrics.timelineWidth)
                     .fillMaxHeight(),
             ) {
                 programs.forEach { program ->
                     val start = maxOf(program.startMillis, windowStart)
                     val end = minOf(program.endMillis, windowEnd)
                     if (end <= start) return@forEach
-                    val width = minutesToDp(end - start) - LiveTvGuideBlockGap
+                    val width = metrics.width(end - start) - LiveTvGuideBlockGap
                     if (width <= 0.dp) return@forEach
                     val airing = program.isAiringAt(nowMillis)
                     val past = program.endMillis <= nowMillis
                     Column(
                         modifier = Modifier
-                            .offset(x = minutesToDp(start - windowStart))
+                            .offset(x = metrics.width(start - windowStart))
                             .width(width)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(10.dp))
@@ -265,7 +280,7 @@ private fun LiveTvGuideRow(
                     ) {
                         Text(
                             text = program.title,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = metrics.titleSize, lineHeight = metrics.titleSize * 1.25f),
                             color = when {
                                 airing -> tokens.colors.accent
                                 past -> tokens.colors.textMuted
@@ -277,15 +292,41 @@ private fun LiveTvGuideRow(
                         )
                         Text(
                             text = liveTvEpgTimeRange(program),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = metrics.timeSize, lineHeight = metrics.timeSize * 1.3f),
                             color = tokens.colors.textMuted.copy(alpha = if (past) 0.6f else 1f),
                             maxLines = 1,
                             overflow = TextOverflow.Clip,
                         )
                     }
                 }
-                LiveTvGuideNowLine(windowStart = windowStart, nowMillis = nowMillis)
+                LiveTvGuideNowLine(metrics = metrics, windowStart = windowStart, nowMillis = nowMillis)
             }
         }
     }
+}
+
+@Composable
+private fun LiveTvGuideLogo(channel: LiveTvChannel, metrics: LiveTvGuideMetrics) {
+    Box(
+        modifier = Modifier
+            .size(width = metrics.logoWidth, height = metrics.logoHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(LiveTvTileColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        LiveTvChannelPicture(channel, padding = 3.dp, iconSize = 18.dp * metrics.scale, iconTint = MaterialTheme.nuvio.colors.textMuted)
+    }
+}
+
+@Composable
+private fun LiveTvGuideChannelName(channel: LiveTvChannel, metrics: LiveTvGuideMetrics, modifier: Modifier) {
+    Text(
+        text = channel.label.name,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = metrics.nameSize, lineHeight = metrics.nameLine),
+        color = MaterialTheme.nuvio.colors.textSecondary,
+        textAlign = if (metrics.isWide) TextAlign.Start else TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_find_covers">Find covers for my channels</string>
+    <string name="live_tv_find_covers_description">Looks in a free public list of TV logos for channels that have no cover.</string>
+    <string name="live_tv_find_covers_searching">Looking for covers…</string>
+    <string name="live_tv_find_covers_found">Covers added: %1$d. None found for %2$d other channels.</string>
+    <string name="live_tv_find_covers_complete">All your channels already have a cover.</string>
+    <string name="live_tv_find_covers_none">No covers found for your other channels.</string>
+    <string name="live_tv_find_covers_failed">The list of covers could not be reached. Try again later.</string>
+    <string name="live_tv_action_setup">Live TV setup</string>
+    <string name="live_tv_guide_size">Guide size</string>
+    <string name="live_tv_guide_size_small">Small</string>
+    <string name="live_tv_guide_size_normal">Normal</string>
+    <string name="live_tv_guide_size_large">Large</string>
+    <string name="live_tv_guide_size_extra_large">Extra large</string>
+</resources>

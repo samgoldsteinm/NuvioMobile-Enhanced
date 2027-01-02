@@ -63,6 +63,7 @@ import coil3.compose.AsyncImage
 import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.features.livetv.LiveTvChannel
+import com.nuvio.app.features.livetv.LiveTvChannelPicture
 import com.nuvio.app.features.livetv.LiveTvMergedChannels
 import com.nuvio.app.features.livetv.isInLiveTvCategory
 import com.nuvio.app.features.livetv.isLiveTvCategoryHidden
@@ -587,23 +588,7 @@ private fun LiveChannelRow(
                 .background(colorScheme.surfaceVariant.copy(alpha = 0.6f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (!channel.logoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.LiveTv,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            LiveTvChannelPicture(channel, padding = 6.dp, iconSize = 24.dp, iconTint = colorScheme.onSurfaceVariant)
         }
 
         Column(modifier = Modifier.weight(1f)) {
@@ -612,7 +597,7 @@ private fun LiveChannelRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = channel.name,
+                    text = channel.shownName,
                     color = colorScheme.onSurface,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -739,11 +724,12 @@ private fun filterPlayerLiveChannels(
             normalizedQuery.isBlank() ||
                 channel.sources.any { source ->
                     source.name.lowercase().contains(normalizedQuery) ||
+                        source.label.name.lowercase().contains(normalizedQuery) ||
                         playerLiveChannelCategoryName(source, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
                         source.playlistName.orEmpty().lowercase().contains(normalizedQuery)
                 }
         }
-        .sortedBy { it.name.lowercase() }
+        .sortedBy { it.label.name.lowercase() }
         .toList()
 }
 

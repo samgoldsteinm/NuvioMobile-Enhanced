@@ -447,7 +447,7 @@ private fun SportsWatchTab(
             )
         } else if (bestChannel != null) {
             SportsBestSource(
-                details = bestChannel.channel.name,
+                details = bestChannel.channel.shownName,
                 isOpening = false,
                 onClick = { actions.onChannel(bestChannel) },
             )
@@ -701,7 +701,7 @@ private fun SportsStreamRowView(row: SportsStreamRow, actions: SportsWatchAction
 @Composable
 private fun SportsChannelRow(match: LiveTvSportsChannelMatch, isFinished: Boolean, actions: SportsWatchActions) {
     SportsSourceRow(
-        title = match.channel.name,
+        title = match.channel.shownName,
         subtitle = listOfNotNull(
             if (isFinished) stringResource(Res.string.live_tv_sports_hub_catchup) else null,
             sportsMatchReason(match),

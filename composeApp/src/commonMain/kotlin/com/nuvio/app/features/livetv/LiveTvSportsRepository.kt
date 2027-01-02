@@ -39,8 +39,8 @@ import kotlin.time.Instant
 object LiveTvSportsRepository {
     private class FetchedFeed(val events: List<LiveTvSportsEvent>, val calendar: Set<String>? = null)
 
-    private const val ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports"
-    private const val CRICKET_BY_DAY = "https://site.web.api.espn.com/apis/site/v2/sports/cricket/scorepanel?dates="
+    private const val ESPN_BASE = "${LiveTvSportsEspn.PAGES_HOST}/apis/site/v2/sports"
+    private const val CRICKET_BY_DAY = "${LiveTvSportsEspn.PAGES_HOST}/apis/site/v2/sports/cricket/scorepanel?dates="
     private const val MOTO_GP_BASE = "https://api.motogp.pulselive.com/motogp/v1/results"
     private const val LOG_TAG = "LiveTvSports"
     private const val HOUR_MILLIS = 60L * 60L * 1000L
@@ -59,7 +59,6 @@ object LiveTvSportsRepository {
     private const val MAX_KEPT_DAYS = 3
     private const val MAX_KEPT_TEAM_LISTS = 12
 
-    private val refusedStatuses = setOf(403, 429, 503)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val requestPermits = Semaphore(3)
     private val paceLock = Mutex()
@@ -384,22 +383,26 @@ object LiveTvSportsRepository {
         }
     }
 
+    /** ESPN takes one day at a time: it answers 400 to a range of days. */
     private suspend fun fetchLeague(league: LiveTvSportsLeague, dates: List<String>): FetchedFeed {
-        suspend fun attempt(dateValue: String): Result<FetchedFeed> = try {
-            val root = fetchObject("$ESPN_BASE/${league.path}/scoreboard?dates=$dateValue&limit=1000${league.query}")
-            Result.success(FetchedFeed(parseEspnScoreboard(root, league), parseEspnCalendar(root)))
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            Result.failure(error)
+        suspend fun day(date: String): FetchedFeed {
+            val root = fetchObject("$ESPN_BASE/${league.path}/scoreboard?dates=$date&limit=1000${league.query}")
+            return FetchedFeed(parseEspnScoreboard(root, league), parseEspnCalendar(root))
         }
 
-        val whole = attempt("${dates.first()}-${dates.last()}")
-        val status = (whole.exceptionOrNull() as? LiveTvSportsHttpException)?.status
-        if (status == null || status in refusedStatuses || dates.size == 1) return whole.getOrThrow()
-        val first = attempt(dates.first()).getOrThrow()
-        val others = dates.drop(1).flatMap { attempt(it).getOrNull()?.events.orEmpty() }
-        return FetchedFeed(first.events + others, first.calendar)
+        val middle = dates[dates.size / 2]
+        val first = day(middle)
+        val others = (dates - middle).filterNot { calendarHasNoGames(first.calendar, listOf(it)) }.flatMap { date ->
+            try {
+                day(date).events
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (!error.isSportsLimit) InAppLogger.warn(LOG_TAG, "${league.id} $date failed: ${error.message ?: error::class.simpleName}")
+                emptyList()
+            }
+        }
+        return FetchedFeed((first.events + others).distinctBy { it.id }, first.calendar)
     }
 
     private suspend fun fetchSchedule(team: LiveTvSportsTeam): List<LiveTvSportsEvent>? {
@@ -432,7 +435,7 @@ object LiveTvSportsRepository {
             if (error.isSportsLimit) throw error
             InAppLogger.warn(LOG_TAG, "cricket scorepanel failed: ${error.message ?: error::class.simpleName}")
             parseEspnScoreboard(
-                fetchObject("https://site.api.espn.com/apis/personalized/v2/scoreboard/header?sport=cricket&region=in"),
+                fetchObject("${LiveTvSportsEspn.PAGES_HOST}/apis/personalized/v2/scoreboard/header?sport=cricket&region=in"),
                 league,
             )
         }

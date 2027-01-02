@@ -1658,19 +1658,19 @@ internal fun MainAppContent(
                     if (addonSource != null) {
                         onLiveTvSportsStreamsClick(addonSource)
                     } else {
-                        NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
+                        NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.shownName))
                     }
                     return@launch
                 }
                 val launchId = PlayerLaunchStore.put(
                     PlayerLaunch(
                         profileId = activePlaybackProfileId,
-                        title = playableChannel.name,
+                        title = playableChannel.shownName,
                         sourceUrl = playableChannel.streamUrl,
                         sourceHeaders = playableChannel.headers,
                         streamType = playableChannel.streamType,
                         logo = playableChannel.logoUrl,
-                        streamTitle = playableChannel.name,
+                        streamTitle = playableChannel.shownName,
                         streamSubtitle = playableChannel.group,
                         providerName = "Live TV",
                         providerAddonId = "live-tv",

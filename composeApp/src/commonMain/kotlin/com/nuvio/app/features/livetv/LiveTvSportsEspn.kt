@@ -16,28 +16,45 @@ internal val Throwable.isSportsLimit: Boolean
     get() = this is LiveTvSportsPausedException || (this is LiveTvSportsHttpException && status == 429)
 
 internal object LiveTvSportsEspn {
+    /** Has the scores and the pages. */
     const val PAGES_HOST = "https://site.web.api.espn.com"
+
+    /** Has the same, but some of its servers refuse every other request, however few there are. So it only helps out. */
+    private const val SPARE_HOST = "https://site.api.espn.com"
     private const val MAX_BODY_BYTES = 32 * 1024 * 1024
     private const val LONGEST_SAVED_PAUSE_MILLIS = 6L * 60L * 60L * 1000L
+    private val refusedStatuses = setOf(403, 429, 503)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val pauseState = MutableStateFlow(LiveTvSportsPause())
-    private val pagesPauseState = MutableStateFlow(LiveTvSportsPause())
+    private val sparePauseState = MutableStateFlow(LiveTvSportsPause())
 
-    /** The pause of the scores. Each address is paused on its own. */
+    /** Each address is paused on its own. This is the one of the main address. */
     val pause: LiveTvSportsPause
         get() = pauseState.value
 
-    fun isPaused(): Boolean = pause.isActive(now())
+    fun isPaused(): Boolean = now().let { pause.isActive(it) && sparePauseState.value.isActive(it) }
 
     fun restore(saved: LiveTvSportsPause) {
         val now = now()
-        if (saved.isActive(now) && saved.untilMillis <= now + LONGEST_SAVED_PAUSE_MILLIS && !pause.isActive(now)) {
-            pauseState.value = saved
+        // Earlier versions saved the pause of the address that is the spare one now.
+        if (saved.isActive(now) && saved.untilMillis <= now + LONGEST_SAVED_PAUSE_MILLIS && !sparePauseState.value.isActive(now)) {
+            sparePauseState.value = saved
         }
     }
 
-    suspend fun get(url: String, headers: Map<String, String>): JsonObject {
-        val state = if (url.startsWith("$PAGES_HOST/")) pagesPauseState else pauseState
+    suspend fun get(url: String, headers: Map<String, String>): JsonObject = try {
+        get(url, headers, pauseState)
+    } catch (error: Exception) {
+        val isRefused = error is LiveTvSportsPausedException || (error is LiveTvSportsHttpException && error.status in refusedStatuses)
+        if (!isRefused || !url.startsWith("$PAGES_HOST/")) throw error
+        try {
+            get(SPARE_HOST + url.removePrefix(PAGES_HOST), headers, sparePauseState)
+        } catch (_: LiveTvSportsPausedException) {
+            throw error
+        }
+    }
+
+    private suspend fun get(url: String, headers: Map<String, String>, state: MutableStateFlow<LiveTvSportsPause>): JsonObject {
         if (state.value.isActive(now())) throw LiveTvSportsPausedException()
         val response = httpRequestRaw("GET", url, headers, "", maxResponseBodyBytes = MAX_BODY_BYTES)
         val now = now()

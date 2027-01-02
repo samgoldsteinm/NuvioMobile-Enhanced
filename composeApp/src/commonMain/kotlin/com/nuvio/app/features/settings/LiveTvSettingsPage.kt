@@ -48,6 +48,14 @@ import nuvio.composeapp.generated.resources.live_tv_settings_cancel_edit
 import nuvio.composeapp.generated.resources.live_tv_settings_configured_playlists
 import nuvio.composeapp.generated.resources.live_tv_settings_description
 import nuvio.composeapp.generated.resources.live_tv_settings_edit_playlist
+import com.nuvio.app.features.livetv.LiveTvCoverSearchResult
+import nuvio.composeapp.generated.resources.live_tv_find_covers
+import nuvio.composeapp.generated.resources.live_tv_find_covers_complete
+import nuvio.composeapp.generated.resources.live_tv_find_covers_description
+import nuvio.composeapp.generated.resources.live_tv_find_covers_failed
+import nuvio.composeapp.generated.resources.live_tv_find_covers_found
+import nuvio.composeapp.generated.resources.live_tv_find_covers_none
+import nuvio.composeapp.generated.resources.live_tv_find_covers_searching
 import nuvio.composeapp.generated.resources.live_tv_find_guides
 import nuvio.composeapp.generated.resources.live_tv_find_guides_checking
 import nuvio.composeapp.generated.resources.live_tv_find_guides_complete
@@ -138,6 +146,8 @@ internal fun LazyListScope.liveTvSettingsContent(
                     enabled = uiState.isNavigationEnabled,
                     onEnabledChanged = LiveTvRepository::setNavigationEnabled,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                LiveTvGuideSizeRow(isTablet = isTablet, selected = uiState.guideSize)
             }
         }
     }
@@ -362,6 +372,7 @@ private fun LiveTvEpgSettingsRow(
         }
 
         LiveTvFindGuides(uiState)
+        LiveTvFindCovers(uiState)
 
         OutlinedTextField(
             value = draftName,
@@ -484,6 +495,30 @@ private fun LiveTvFindGuides(uiState: LiveTvUiState) {
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (search.result == LiveTvGuideSearchResult.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun LiveTvFindCovers(uiState: LiveTvUiState) {
+    val search by LiveTvRepository.coverSearch.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = LiveTvRepository::findCovers,
+            enabled = uiState.channels.isNotEmpty() && !uiState.isLoading && !search.isSearching,
+        ) {
+            Text(stringResource(if (search.isSearching) Res.string.live_tv_find_covers_searching else Res.string.live_tv_find_covers))
+        }
+        Text(
+            text = when (val result = search.result) {
+                is LiveTvCoverSearchResult.Found -> stringResource(Res.string.live_tv_find_covers_found, result.coverCount, result.missingCount)
+                LiveTvCoverSearchResult.NothingMissing -> stringResource(Res.string.live_tv_find_covers_complete)
+                LiveTvCoverSearchResult.NothingFound -> stringResource(Res.string.live_tv_find_covers_none)
+                LiveTvCoverSearchResult.Failed -> stringResource(Res.string.live_tv_find_covers_failed)
+                null -> stringResource(Res.string.live_tv_find_covers_description)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (search.result == LiveTvCoverSearchResult.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

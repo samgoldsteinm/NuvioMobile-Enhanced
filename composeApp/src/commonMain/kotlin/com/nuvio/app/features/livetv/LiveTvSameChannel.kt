@@ -34,6 +34,8 @@ internal fun liveTvChannelTraits(name: String, epgId: String?): LiveTvChannelTra
         when {
             words.all { it in labels } -> { quality += words; " " }
             isCountryOrLanguageLabel(match.groupValues[1]) -> " "
+            // "Big Ten Network (btn)" is the Big Ten Network.
+            match.groupValues[1].isShortFor(quoted.replace(text, " ")) -> " "
             else -> " ${match.groupValues[1]} "
         }
     }

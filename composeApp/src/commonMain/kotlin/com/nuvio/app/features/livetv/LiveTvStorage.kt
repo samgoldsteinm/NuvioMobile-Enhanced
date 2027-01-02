@@ -17,6 +17,8 @@ internal expect object LiveTvStorage {
     fun saveChannelLanguage(language: String)
     fun loadChannelRegion(): String?
     fun saveChannelRegion(region: String)
+    fun loadGuideSize(): String?
+    fun saveGuideSize(size: String)
     fun loadToggledChannelGroupsBlob(): String?
     fun saveToggledChannelGroupsBlob(blob: String)
     fun loadHiddenChannelGroupsBlob(): String?

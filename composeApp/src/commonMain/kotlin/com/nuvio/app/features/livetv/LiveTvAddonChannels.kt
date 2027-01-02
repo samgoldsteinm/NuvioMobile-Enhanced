@@ -16,7 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -49,12 +51,15 @@ internal data class LiveTvAddonCatalog(
     val supportsSkip: Boolean,
 )
 
-private const val CATALOG_TIMEOUT_MILLIS = 20_000L
+private const val FIRST_PAGE_TIMEOUT_MILLIS = 40_000L
+private const val PAGE_TIMEOUT_MILLIS = 20_000L
 private const val MAX_PAGES = 300
+private const val PAGES_AT_ONCE = 4
+private const val REQUESTS_AT_ONCE = 5
 private const val MAX_GENRES = 40
 
 /** Bumped when channels are read differently, so saved ones are loaded again. */
-private const val ADDON_CHANNELS_FORMAT = 4
+private const val ADDON_CHANNELS_FORMAT = 5
 
 private val addonChannelsJson = Json { ignoreUnknownKeys = true }
 
@@ -88,60 +93,117 @@ internal class LiveTvAddonChannelsResult(
     val failedAddonNames: List<String>,
 )
 
-/** An add-on that does not answer keeps the channels it had in [previous]. */
+/** Channels of one list. Not complete when a page did not arrive. */
+private class LiveTvCatalogPages(val channels: List<LiveTvChannel>, val isComplete: Boolean)
+
+/**
+ * An add-on that does not send everything keeps the channels it had in [previous]. [soFar] is told how
+ * the list grows, for add-ons with thousands of channels.
+ */
 internal suspend fun loadLiveTvAddonChannels(
     catalogs: List<LiveTvAddonCatalog>,
     previous: List<LiveTvChannel>,
+    soFar: suspend (List<LiveTvChannel>) -> Unit = {},
     fetch: suspend (String) -> String,
 ): LiveTvAddonChannelsResult = coroutineScope {
-    val permits = Semaphore(4)
+    val permits = Semaphore(REQUESTS_AT_ONCE)
+    val arrivedLock = Mutex()
+    val arrived = mutableListOf<LiveTvChannel>()
     val answers = catalogs.map { catalog ->
-        catalog to catalog.genres.map { genre -> async { loadPages(catalog, genre, permits, fetch) } }
+        catalog to catalog.genres.map { genre ->
+            async {
+                loadPages(catalog, genre, permits, fetch) { page ->
+                    arrivedLock.withLock {
+                        arrived += page
+                        soFar(arrived)
+                    }
+                }
+            }
+        }
     }.map { (catalog, pages) -> catalog to pages.awaitAll() }
-    val failed = answers.filter { (_, pages) -> pages.any { it == null } }.map { (catalog, _) -> catalog }
+    val failed = answers.filter { (_, pages) -> pages.any { !it.isComplete } }.map { (catalog, _) -> catalog }
     val failedManifests = failed.mapTo(HashSet()) { it.manifestUrl }
-    val loaded = answers.flatMap { (_, pages) -> pages.flatMap { it.orEmpty() } }
+    val loaded = answers.flatMap { (_, pages) -> pages.flatMap { it.channels } }
     val kept = previous.filter { it.addon?.manifestUrl in failedManifests }
     LiveTvAddonChannelsResult(
-        channels = (loaded + kept).distinctBy { it.id },
+        channels = (loaded.withoutSharedLogos() + kept).distinctBy { it.id },
         failedAddonNames = failed.map { it.addonName }.distinct(),
     )
 }
 
+/** Asks for every page of a list, several at once as soon as the size of a page is known. The first page without anything new ends it. */
 private suspend fun loadPages(
     catalog: LiveTvAddonCatalog,
     genre: String?,
     permits: Semaphore,
     fetch: suspend (String) -> String,
-): List<LiveTvChannel>? {
+    onPage: suspend (List<LiveTvChannel>) -> Unit,
+): LiveTvCatalogPages {
     val channels = LinkedHashMap<String, LiveTvChannel>()
     var skip = 0
-    repeat(MAX_PAGES) {
-        val page = try {
-            permits.withPermit {
-                withTimeoutOrNull(CATALOG_TIMEOUT_MILLIS) {
-                    parseLiveTvAddonChannels(
-                        fetch(buildCatalogUrl(catalog.manifestUrl, catalog.type, catalog.catalogId, genre, null, skip)),
-                        catalog,
-                    )
-                }
-            }
+    var size = 0
+    var atOnce = 1
+    var pages = 0
+    while (pages < MAX_PAGES) {
+        val starts = List(atOnce) { skip + it * size }
+        val answers = coroutineScope {
+            starts.map { start -> async { permits.withPermit { loadPage(catalog, genre, start, fetch) } } }.awaitAll()
+        }
+        for ((index, page) in answers.withIndex()) {
+            pages++
+            if (page == null) return LiveTvCatalogPages(channels.values.toList(), isComplete = false)
+            val added = page.filter { it.id !in channels }.distinctBy { it.id }
+            added.forEach { channels[it.id] = it }
+            if (added.isNotEmpty()) onPage(added)
+            if (!catalog.supportsSkip || added.isEmpty()) return LiveTvCatalogPages(channels.values.toList(), isComplete = true)
+            skip = starts[index] + page.size
+            val isExpectedSize = page.size == size
+            size = page.size
+            // The others were asked for from the wrong place.
+            if (!isExpectedSize) break
+        }
+        // Two first: a list that ignores the start is noticed without asking for more.
+        atOnce = if (pages == 1) 2 else PAGES_AT_ONCE
+    }
+    return LiveTvCatalogPages(channels.values.toList(), isComplete = true)
+}
+
+/** The first page tells whether the add-on answers at all, so it gets more time. A later one is asked for twice. */
+private suspend fun loadPage(
+    catalog: LiveTvAddonCatalog,
+    genre: String?,
+    skip: Int,
+    fetch: suspend (String) -> String,
+): List<LiveTvChannel>? {
+    repeat(if (skip == 0) 1 else 2) {
+        try {
+            withTimeoutOrNull(if (skip == 0) FIRST_PAGE_TIMEOUT_MILLIS else PAGE_TIMEOUT_MILLIS) {
+                parseLiveTvAddonChannels(
+                    fetch(buildCatalogUrl(catalog.manifestUrl, catalog.type, catalog.catalogId, genre, null, skip)),
+                    catalog,
+                )
+            }?.let { return it }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             InAppLogger.warn("LiveTvAddons", "catalog ${catalog.addonName}/${catalog.catalogId} failed: ${error::class.simpleName}")
-            null
-        } ?: return channels.values.toList().takeIf { it.isNotEmpty() }
-        val before = channels.size
-        page.forEach { channel -> if (channel.id !in channels) channels[channel.id] = channel }
-        if (!catalog.supportsSkip || channels.size == before) return channels.values.toList()
-        skip += page.size
+        }
     }
-    return channels.values.toList()
+    return null
 }
 
 /** "iptv:CNN.us@HD" carries the id TV guides use; "tmdb:123" does not. */
 private val guideId = Regex("[A-Za-z0-9+&-]+\\.[A-Za-z]{2}(?:@[A-Za-z0-9]+)?")
+
+/** An add-on that puts its own logo on every channel gets the pictures it has of the channels themselves. */
+internal fun List<LiveTvChannel>.withoutSharedLogos(): List<LiveTvChannel> {
+    val shared = groupBy { it.playlistId }.mapValues { (_, channels) -> sharedLogo(channels.map { it.logoUrl }) }
+    if (shared.values.all { it == null }) return this
+    return map { channel ->
+        if (channel.logoUrl == null || channel.logoUrl != shared[channel.playlistId]) channel
+        else channel.copy(logoUrl = channel.addon?.poster?.takeIf { it != channel.logoUrl })
+    }
+}
 
 internal fun parseLiveTvAddonChannels(payload: String, catalog: LiveTvAddonCatalog): List<LiveTvChannel> {
     val metas = (addonChannelsJson.parseToJsonElement(payload) as? JsonObject)?.get("metas") as? JsonArray ?: return emptyList()
@@ -156,7 +218,7 @@ internal fun parseLiveTvAddonChannels(payload: String, catalog: LiveTvAddonCatal
         val labels = (listOf(catalog.addonName, catalog.catalogName) + genres).joinToString(" ")
         LiveTvChannel(
             id = "addon:$key",
-            name = name,
+            name = withoutPictures(name),
             // Never opened: [firstLiveTvAddonSource] replaces it.
             streamUrl = "nuvio-addon-channel://$key",
             logoUrl = item.text("logo") ?: item.text("poster"),

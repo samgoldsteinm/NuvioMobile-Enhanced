@@ -386,7 +386,7 @@ internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     scope.launch {
         val playableChannel = LiveTvRepository.prepareToOpen(channel, waitForSlow = true)
         if (playableChannel == null) {
-            NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.name))
+            NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.shownName))
             return@launch
         }
         switchToPreparedLiveChannel(playableChannel)
@@ -398,7 +398,7 @@ internal fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChan
 
     if (channel.streamUrl == activeSourceUrl) {
         InAppLogger.debug("Player/LiveTV", "selected current channel id=${channel.id} name=${channel.name}")
-        activeStreamTitle = channel.name
+        activeStreamTitle = channel.shownName
         activeStreamSubtitle = channel.group
         activeLogo = channel.logoUrl
         activeVideoId = channel.id
@@ -416,7 +416,7 @@ internal fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChan
     activeSourceAudioUrl = null
     activeSourceHeaders = sanitizePlaybackHeaders(channel.headers)
     activeSourceResponseHeaders = emptyMap()
-    activeStreamTitle = channel.name
+    activeStreamTitle = channel.shownName
     activeStreamSubtitle = channel.group
     activeProviderName = "Live TV"
     activeProviderAddonId = null

@@ -14,6 +14,7 @@ actual object LiveTvStorage {
     private const val channelViewModeKey = "channel_view_mode"
     private const val channelLanguageKey = "channel_language"
     private const val channelRegionKey = "channel_region"
+    private const val guideSizeKey = "guide_size"
     private const val navigationEnabledKey = "navigation_enabled"
     private const val stalkerSettingsKey = "stalker_settings"
     private const val xtreamSettingsKey = "xtream_settings"
@@ -117,6 +118,16 @@ actual object LiveTvStorage {
         preferences
             ?.edit()
             ?.putString(ProfileScopedKey.of(channelLanguageKey), language)
+            ?.apply()
+    }
+
+    actual fun loadGuideSize(): String? =
+        preferences?.getString(ProfileScopedKey.of(guideSizeKey), null)
+
+    actual fun saveGuideSize(size: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(guideSizeKey), size)
             ?.apply()
     }
 

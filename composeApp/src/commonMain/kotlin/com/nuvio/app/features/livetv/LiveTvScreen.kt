@@ -49,6 +49,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import nuvio.composeapp.generated.resources.live_tv_action_setup
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LiveTv
@@ -198,6 +201,10 @@ fun LiveTvScreen(
     val epgNowMillis = rememberLiveTvEpgNowMillis()
     val guideScrollState = rememberScrollState()
     val guideDensity = LocalDensity.current
+    val guideMetrics = rememberLiveTvGuideMetrics(
+        uiState.guideSize,
+        with(guideDensity) { LocalWindowInfo.current.containerSize.width.toDp() },
+    )
     val guideWindowStart = remember(epgNowMillis / LIVE_TV_GUIDE_SLOT_MILLIS) { liveTvGuideWindowStart(epgNowMillis) }
     var vodKind by rememberSaveable { mutableStateOf(LiveTvVodKind.Movies) }
     var vodCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -371,13 +378,13 @@ fun LiveTvScreen(
     val guideChannels = remember(visibleChannels, epgPrograms, guideWindowStart, favoriteChannelIds) {
         liveTvGuideChannels(visibleChannels, epgPrograms, guideWindowStart, favoriteChannelIds)
     }
-    LaunchedEffect(section, guideWindowStart, guideChannels.isNotEmpty()) {
+    LaunchedEffect(section, guideWindowStart, guideChannels.isNotEmpty(), guideMetrics) {
         if (section != LiveTvSection.Guide || guideChannels.isEmpty()) return@LaunchedEffect
         withTimeoutOrNull(3_000L) {
             snapshotFlow { guideScrollState.maxValue }.first { it in 1 until Int.MAX_VALUE }
         }
         val minutesBeforeNow = ((epgNowMillis - guideWindowStart) / 60_000L - 15L).coerceAtLeast(0L)
-        val target = with(guideDensity) { (LiveTvGuideDpPerMinute * minutesBeforeNow.toFloat()).roundToPx() }
+        val target = with(guideDensity) { (guideMetrics.dpPerMinute * minutesBeforeNow.toFloat()).roundToPx() }
         guideScrollState.scrollTo(target)
     }
 
@@ -609,13 +616,13 @@ fun LiveTvScreen(
                                     }
                                 },
                             )
-                            if (uiState.isSportsHubOnly) {
-                                NuvioIconActionButton(
-                                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                    contentDescription = stringResource(Res.string.live_tv_sports_hub_add_playlist),
-                                    onClick = onAddPlaylistClick,
-                                )
-                            }
+                            NuvioIconActionButton(
+                                icon = if (uiState.isSportsHubOnly) Icons.AutoMirrored.Rounded.PlaylistAdd else Icons.Rounded.Settings,
+                                contentDescription = stringResource(
+                                    if (uiState.isSportsHubOnly) Res.string.live_tv_sports_hub_add_playlist else Res.string.live_tv_action_setup,
+                                ),
+                                onClick = onAddPlaylistClick,
+                            )
                         },
                     )
                     if (uiState.hasPlaylist) {
@@ -682,6 +689,7 @@ fun LiveTvScreen(
                     }
                     if (section == LiveTvSection.Guide && guideChannels.isNotEmpty()) {
                         LiveTvGuideTimeRuler(
+                            metrics = guideMetrics,
                             scrollState = guideScrollState,
                             windowStart = guideWindowStart,
                             nowMillis = epgNowMillis,
@@ -722,6 +730,7 @@ fun LiveTvScreen(
             if (uiState.hasPlaylist && section == LiveTvSection.Guide && uiState.channels.isNotEmpty()) {
                 when {
                     guideChannels.isNotEmpty() -> liveTvGuideRows(
+                        metrics = guideMetrics,
                         channels = guideChannels,
                         epgPrograms = epgPrograms,
                         scrollState = guideScrollState,
@@ -1051,7 +1060,7 @@ private fun LiveTvChannelGridCell(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
-    val label = remember(channel.name) { liveTvChannelLabel(channel.name) }
+    val label = channel.label
     Column(
         modifier = modifier
             .clip(tokens.shapes.compactCard)
@@ -1555,7 +1564,7 @@ private fun LiveTvRecentChannelCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = channel.name,
+                    text = channel.shownName,
                     style = MaterialTheme.typography.titleMedium,
                     color = tokens.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -1738,7 +1747,7 @@ private fun LiveTvChannelCard(
     onGuideClick: () -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
-    val label = remember(channel.name) { liveTvChannelLabel(channel.name) }
+    val label = channel.label
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1850,23 +1859,7 @@ private fun ChannelLogo(
         modifier = boxModifier,
         contentAlignment = Alignment.Center,
     ) {
-        if (!channel.logoUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = channel.logoUrl,
-                contentDescription = channel.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(8.dp),
-                contentScale = ContentScale.Fit,
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.Tv,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(28.dp),
-            )
-        }
+        LiveTvChannelPicture(channel, padding = 8.dp, iconSize = 28.dp, iconTint = iconTint)
     }
 }
 
@@ -1995,6 +1988,7 @@ private fun filterLiveTvChannels(
             normalizedQuery.isBlank() ||
                 channel.sources.any { source ->
                     source.name.lowercase().contains(normalizedQuery) ||
+                        source.label.name.lowercase().contains(normalizedQuery) ||
                         categoryNameForChannel(source, uncategorizedGroupName).lowercase().contains(normalizedQuery) ||
                         source.playlistName.orEmpty().lowercase().contains(normalizedQuery)
                 }
@@ -2002,7 +1996,7 @@ private fun filterLiveTvChannels(
     return if (filterMode == LiveTvChannelFilterMode.Recents) {
         filtered.sortedBy { recentOrder[it.id] ?: Int.MAX_VALUE }.toList()
     } else {
-        filtered.sortedBy { it.name.lowercase() }.toList()
+        filtered.sortedBy { it.label.name.lowercase() }.toList()
     }
 }
 

@@ -96,7 +96,7 @@ object LiveTvRepository {
             if (saved.second.isEmpty()) return@launch
             addonSignature = saved.first.signature
             addonsLoadedAtMillis = saved.first.savedAtMillis
-            setAddonChannels(saved.second)
+            setAddonChannels(prepared(saved.second))
             _uiState.value = _uiState.value.copy(hasAddonChannels = true)
             publishAllChannels()
             publishNavigationVisibility()
@@ -117,9 +117,21 @@ object LiveTvRepository {
         }
     }
 
+    private var covers: Map<String, String>? = null
+
+    /** The channels with the covers that were found for them, ready to be shown. */
+    private suspend fun prepared(channels: List<LiveTvChannel>): List<LiveTvChannel> = withContext(Dispatchers.Default) {
+        val found = covers ?: LiveTvCoverStore.load().also { covers = it }
+        val covered = if (found.isEmpty()) channels else channels.map { channel -> found[channel.id]?.let { channel.copy(logoUrl = it) } ?: channel }
+        covered.forEach {
+            it.traits
+            it.label
+        }
+        covered
+    }
+
     private suspend fun setAddonChannels(channels: List<LiveTvChannel>) {
         addonChannelsKey = withContext(Dispatchers.Default) {
-            channels.forEach { it.traits }
             if (channels.isEmpty()) "" else "#a${channels.size}:${channels.map { it.id to it.name }.hashCode()}"
         }
         addonChannels = channels
@@ -142,19 +154,32 @@ object LiveTvRepository {
         publishAllChannels()
         addonJob = scope.launch {
             val previous = addonChannels
-            val result = withContext(Dispatchers.Default) { loadLiveTvAddonChannels(catalogs, previous, ::httpGetText) }
-            setAddonChannels(result.channels)
+            var shownAt = now
+            val showArrived: suspend (List<LiveTvChannel>) -> Unit = { arrived ->
+                val time = Clock.System.now().toEpochMilliseconds()
+                if (arrived.size > addonChannels.size && time - shownAt >= ADDON_ARRIVED_SHOW_MILLIS) {
+                    val shown = prepared(arrived.withoutSharedLogos().distinctBy { it.id })
+                    withContext(Dispatchers.Main) {
+                        addonChannels = shown
+                        publishAllChannels()
+                    }
+                    shownAt = Clock.System.now().toEpochMilliseconds()
+                }
+            }
+            val result = withContext(Dispatchers.Default) { loadLiveTvAddonChannels(catalogs, previous, showArrived, ::httpGetText) }
+            val loaded = prepared(result.channels)
+            setAddonChannels(loaded)
             isAddonsLoading = false
             addonError = result.failedAddonNames.takeIf { it.isNotEmpty() }
-                ?.let { "Some add-ons did not send their channels: ${it.joinToString()}" }
+                ?.let { "Some add-ons did not send all their channels: ${it.joinToString()}" }
             // One that failed is asked again the next time.
             addonSignature = signature.takeIf { result.failedAddonNames.isEmpty() }
             addonsLoadedAtMillis = now
             publishAllChannels()
             withContext(Dispatchers.Default) {
-                LiveTvAddonChannelStore.save(addonSignature.orEmpty(), now, result.channels)
+                LiveTvAddonChannelStore.save(addonSignature.orEmpty(), now, loaded)
             }
-            if (result.channels != previous || !isOwnLoading && _uiState.value.epgPrograms.isEmpty()) refreshEpg(force = false)
+            if (loaded != previous || !isOwnLoading && _uiState.value.epgPrograms.isEmpty()) refreshEpg(force = false)
         }
     }
 
@@ -173,6 +198,7 @@ object LiveTvRepository {
             isChannelGridEnabled = LiveTvStorage.loadChannelViewMode() == "grid",
             channelLanguage = LiveTvStorage.loadChannelLanguage().orEmpty(),
             channelRegion = LiveTvStorage.loadChannelRegion().orEmpty(),
+            guideSize = LiveTvGuideSize.fromCode(LiveTvStorage.loadGuideSize()),
             toggledChannelGroups = LiveTvStorage.loadToggledChannelGroupsBlob().orEmpty().lineSequence().filter(String::isNotBlank).toSet(),
             // Each line starts with "=", so the empty key of channels without a category is kept.
             hiddenChannelGroups = LiveTvStorage.loadHiddenChannelGroupsBlob().orEmpty().lineSequence()
@@ -205,13 +231,13 @@ object LiveTvRepository {
             // The saved guide was matched to the add-on channels as well.
             addonRestoreJob?.join()
             val cachedChannels = withContext(Dispatchers.Default) {
-                LiveTvCacheStore.loadChannels()?.also { saved -> saved.channels.forEach { it.traits } }
+                LiveTvCacheStore.loadChannels()
             }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
                 detectedEpgUrls = cachedChannels.epgUrls
                 channelsSignature = signature
-                ownChannels = cachedChannels.channels
+                ownChannels = prepared(cachedChannels.channels)
                 publishChannels(isLoading = false)
                 restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
                 refreshEpg(force = false)
@@ -611,8 +637,7 @@ object LiveTvRepository {
                 playlistUrl = playlists.firstEnabledUrlSource(),
                 playlists = playlists,
             )
-            withContext(Dispatchers.Default) { channels.forEach { it.traits } }
-            ownChannels = channels
+            ownChannels = prepared(channels)
             publishChannels(
                 isLoading = false,
                 error = when {
@@ -674,6 +699,45 @@ object LiveTvRepository {
             }
             _guideSearch.value = LiveTvGuideSearch(result = result)
         }
+    }
+
+    private val _coverSearch = MutableStateFlow(LiveTvCoverSearch())
+    val coverSearch: StateFlow<LiveTvCoverSearch> = _coverSearch.asStateFlow()
+
+    /** Looks in a free public list of TV logos for the channels that have no picture of their own. */
+    fun findCovers() {
+        ensureLoaded()
+        if (_coverSearch.value.isSearching) return
+        _coverSearch.value = LiveTvCoverSearch(isSearching = true)
+        scope.launch {
+            val result = try {
+                searchCovers()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.w(error) { "Failed to look for covers" }
+                LiveTvCoverSearchResult.Failed
+            }
+            _coverSearch.value = LiveTvCoverSearch(result = result)
+        }
+    }
+
+    private suspend fun searchCovers(): LiveTvCoverSearchResult {
+        val state = _uiState.value
+        val found = withContext(Dispatchers.Default) {
+            val channels = state.channels.mergedLiveTvChannels().channels
+            val own = LiveTvOwnCovers(channels.withEverySource())
+            if (channels.all { own.has(it.sources.first()) }) return@withContext null
+            parseFreeLogos(httpGetText(FREE_LOGOS_URL)).findCovers(channels, state.channelRegion.substringBefore(','))
+        } ?: return LiveTvCoverSearchResult.NothingMissing
+        if (found.coveredCount == 0) return LiveTvCoverSearchResult.NothingFound
+        val all = covers.orEmpty() + found.covers
+        covers = all
+        withContext(Dispatchers.Default) { LiveTvCoverStore.save(all) }
+        ownChannels = prepared(ownChannels)
+        addonChannels = prepared(addonChannels)
+        publishAllChannels()
+        return LiveTvCoverSearchResult.Found(found.coveredCount, found.missingCount)
     }
 
     private suspend fun searchGuides(): LiveTvGuideSearchResult = withContext(Dispatchers.Default) {
@@ -950,6 +1014,12 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(channelRegion = region)
     }
 
+    fun setGuideSize(size: LiveTvGuideSize) {
+        ensureLoaded()
+        LiveTvStorage.saveGuideSize(size.code)
+        _uiState.value = _uiState.value.copy(guideSize = size)
+    }
+
     fun setHiddenChannelGroups(hidden: Set<String>) {
         ensureLoaded()
         LiveTvStorage.saveHiddenChannelGroupsBlob(hidden.joinToString("\n") { "=$it" })
@@ -1015,8 +1085,9 @@ object LiveTvRepository {
 
 private const val LIVE_TV_MAX_RECENT_CHANNELS = 30
 private const val NO_CHANNELS_MESSAGE = "No channels found in these playlists."
+private const val ADDON_ARRIVED_SHOW_MILLIS = 4_000L
 private const val ADDONS_SETTLE_MILLIS = 8_000L
-private const val ADDON_CHANNELS_TTL_MILLIS = 6L * 60L * 60L * 1000L
+private const val ADDON_CHANNELS_TTL_MILLIS = 12L * 60L * 60L * 1000L
 
 private fun LiveTvChannel.guideWish() = LiveTvGuideWish(
     id = id,

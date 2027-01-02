@@ -28,6 +28,14 @@ data class LiveTvChannel(
 ) {
     /** Takes a while for a long list, so the repository reads it in the background first. */
     internal val traits: LiveTvChannelTraits by lazy(LazyThreadSafetyMode.PUBLICATION) { liveTvChannelTraits(name, epgId) }
+
+    /** How lists show it. Add-ons write their names in many ways; a playlist is the user's own and stays as it is. */
+    internal val label: LiveTvChannelLabel by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (addon != null) LiveTvChannelLabel(tidyChannelName(name), emptyList()) else liveTvChannelLabel(name)
+    }
+
+    /** The name for titles, which has no room for tags. */
+    val shownName: String get() = if (addon != null) label.name else name
 }
 
 data class LiveTvEpgProgram(
@@ -92,6 +100,30 @@ sealed interface LiveTvGuideSearchResult {
     data object Failed : LiveTvGuideSearchResult
 }
 
+data class LiveTvCoverSearch(
+    val isSearching: Boolean = false,
+    val result: LiveTvCoverSearchResult? = null,
+)
+
+sealed interface LiveTvCoverSearchResult {
+    data class Found(val coverCount: Int, val missingCount: Int) : LiveTvCoverSearchResult
+    data object NothingMissing : LiveTvCoverSearchResult
+    data object NothingFound : LiveTvCoverSearchResult
+    data object Failed : LiveTvCoverSearchResult
+}
+
+enum class LiveTvGuideSize(val code: String, val scale: Float) {
+    Small("small", 0.8f),
+    Normal("normal", 1f),
+    Large("large", 1.2f),
+    ExtraLarge("extra_large", 1.45f),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): LiveTvGuideSize = entries.firstOrNull { it.code == code } ?: Normal
+    }
+}
+
 data class LiveTvStalkerSettings(
     val portalUrl: String = "",
     val macAddress: String = "",
@@ -136,6 +168,7 @@ data class LiveTvUiState(
     val isChannelGridEnabled: Boolean = false,
     val channelLanguage: String = "",
     val channelRegion: String = "",
+    val guideSize: LiveTvGuideSize = LiveTvGuideSize.Normal,
     val toggledChannelGroups: Set<String> = emptySet(),
     /** Keys from [liveTvCategoryKey]. */
     val hiddenChannelGroups: Set<String> = emptySet(),
