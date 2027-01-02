@@ -227,28 +227,20 @@ private fun SportsEventSheet(
         onVideo = { video -> open(video.id, { videoPlayback(video) }, playVod) },
     )
 
-    NuvioModalBottomSheet(onDismissRequest = { dismissThen {} }, sheetState = sheetState) {
-        SportsSheetHeader(
+    NuvioModalBottomSheet(onDismissRequest = { dismissThen {} }, sheetState = sheetState, scrollContent = false) {
+        SportsGamePages(
             event = event,
             follows = follows,
             nowMillis = nowMillis,
+            tabs = tabs,
+            selected = tab,
+            onSelect = { selected ->
+                tab = selected
+                if (selected == LiveTvSportsSheetTab.Watch) hasOpenedWatch = true
+            },
             isCompact = tab == LiveTvSportsSheetTab.Watch && tabs.size > 1,
-        )
-        if (tabs.size > 1) {
-            SportsSheetTabs(
-                tabs = tabs,
-                selected = tab,
-                onSelect = { selected ->
-                    tab = selected
-                    if (selected == LiveTvSportsSheetTab.Watch) hasOpenedWatch = true
-                },
-            )
-        }
-        when (tab) {
-            LiveTvSportsSheetTab.Stats -> SportsStatsTab(event = event, hideScores = follows.hideScores)
-            LiveTvSportsSheetTab.Table ->
-                SportsTableTab(event = event, followedKeys = follows.teamKeys, hideScores = follows.hideScores)
-            LiveTvSportsSheetTab.Watch -> SportsWatchTab(
+        ) {
+            SportsWatchTab(
                 event = event,
                 items = addonItems,
                 streams = addonStreams,
@@ -258,7 +250,6 @@ private fun SportsEventSheet(
                 actions = actions,
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
@@ -268,6 +259,7 @@ internal fun SportsSheetHeader(
     follows: LiveTvSportsFollowState,
     nowMillis: Long,
     isCompact: Boolean,
+    onTeam: ((LiveTvSportsCompetitor) -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val status: @Composable () -> Unit = {
@@ -318,13 +310,18 @@ internal fun SportsSheetHeader(
                 hideScores = follows.hideScores,
                 logoSize = if (isCompact) 40.dp else 64.dp,
                 isLarge = !isCompact,
+                onTeam = onTeam,
                 centerNote = status,
                 belowTeam = if (isCompact) {
                     null
                 } else {
-                    { competitor -> SportsFollowButton(event, competitor, follows) }
+                    { competitor ->
+                        SportsTeamRecord(event, competitor, follows.hideScores)
+                        SportsFollowButton(event, competitor, follows)
+                    }
                 },
             )
+            if (!follows.hideScores) SportsSituation(event)
         } else {
             Text(
                 text = event.name,

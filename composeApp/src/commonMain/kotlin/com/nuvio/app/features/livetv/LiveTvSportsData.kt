@@ -179,7 +179,13 @@ data class LiveTvSportsCompetitor(
     val isWinner: Boolean,
     val teamId: String? = null,
     val aliases: List<String> = emptyList(),
+    val record: String? = null,
+    val rank: Int? = null,
+    val color: Long? = null,
 )
+
+/** Who has the ball right now, and what the next play is. */
+data class LiveTvSportsSituation(val teamId: String?, val text: String?, val isRedZone: Boolean)
 
 data class LiveTvSportsEvent(
     val id: String,
@@ -192,6 +198,7 @@ data class LiveTvSportsEvent(
     val broadcasts: List<String>,
     val competition: String? = null,
     val outdatedAtMillis: Long? = null,
+    val situation: LiveTvSportsSituation? = null,
 ) {
     val key: String
         get() = "${league.id}:$id"
@@ -285,9 +292,17 @@ private fun JsonObject.defaultLogo(): String? = arr("logos").objects().firstNotN
 
 private const val ESPN_IMAGE_HOST = "https://a.espncdn.com/"
 
+/** ESPN also keeps logos drawn for dark screens. Without them a black logo cannot be seen here. */
+private val darkLogoLeagues = listOf("ncaa", "nfl", "nba", "wnba", "nhl", "mlb", "pwhl")
+
+internal fun darkEspnLogo(url: String): String {
+    val league = darkLogoLeagues.firstOrNull { "/teamlogos/$it/500/" in url } ?: return url
+    return url.replace("/teamlogos/$league/500/", "/teamlogos/$league/500-dark/")
+}
+
 internal fun compactEspnLogo(url: String?): String? {
     if (url == null || !url.startsWith(ESPN_IMAGE_HOST + "i/")) return url
-    val path = url.removePrefix(ESPN_IMAGE_HOST).substringBefore('?')
+    val path = darkEspnLogo(url).removePrefix(ESPN_IMAGE_HOST).substringBefore('?')
     return "${ESPN_IMAGE_HOST}combiner/i?img=/$path&w=96&h=96"
 }
 
@@ -341,8 +356,29 @@ private fun parseEspnEvent(event: JsonObject, league: LiveTvSportsLeague, series
         competitors = competitors,
         broadcasts = parseBroadcasts(competitions.ifEmpty { listOf(event) }),
         competition = series ?: event.str("name").takeIf { fighting },
+        situation = competition?.obj("situation")?.let(::parseSituation)
+            .takeIf { espnState(status, event.str("status")) == LiveTvSportsState.Live },
     )
 }
+
+private fun parseSituation(raw: JsonObject): LiveTvSportsSituation? {
+    val football = raw.str("shortDownDistanceText")?.let { down ->
+        listOfNotNull(down, raw.str("possessionText")?.let { "at $it" }).joinToString(" ")
+    }
+    val outs = raw.str("outs")?.toIntOrNull()
+    val baseball = outs?.let {
+        val bases = listOf("onFirst" to "1st", "onSecond" to "2nd", "onThird" to "3rd").filter { raw.str(it.first) == "true" }.map { it.second }
+        listOfNotNull(
+            if (outs == 1) "1 out" else "$outs outs",
+            bases.takeIf { it.isNotEmpty() }?.joinToString(" & ", prefix = "on "),
+        ).joinToString(", ")
+    }
+    val teamId = raw.str("possession")
+    val text = football ?: baseball
+    return if (teamId == null && text == null) null else LiveTvSportsSituation(teamId, text, raw.str("isRedZone") == "true")
+}
+
+private const val UNRANKED = 99
 
 private fun parseTennisMatches(event: JsonObject, league: LiveTvSportsLeague): List<LiveTvSportsEvent> {
     val draw = if (league.id == "wta") "womens-singles" else "mens-singles"
@@ -421,6 +457,9 @@ private fun parseCompetitors(competition: JsonObject, league: LiveTvSportsLeague
                 team?.str("name"),
                 athlete?.str("displayName")?.substringAfterLast(' ')?.takeIf { it.length >= 4 },
             ),
+            record = item.arr("records").objects().firstOrNull()?.str("summary"),
+            rank = item.obj("curatedRank")?.str("current")?.toIntOrNull()?.takeIf { it in 1 until UNRANKED },
+            color = team?.str("color")?.takeIf { it.length == 6 }?.toLongOrNull(16)?.let { 0xFF000000L or it },
         )
     }
     return if (parsed.size == 2) parsed.sortedBy { if (it.isHome) 1 else 0 } else emptyList()

@@ -2,10 +2,7 @@ package com.nuvio.app.features.player
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,10 +16,7 @@ import com.nuvio.app.features.livetv.LiveTvSportsFollows
 import com.nuvio.app.features.livetv.LiveTvSportsRepository
 import com.nuvio.app.features.livetv.LiveTvSportsSession
 import com.nuvio.app.features.livetv.LiveTvSportsSheetTab
-import com.nuvio.app.features.livetv.SportsSheetHeader
-import com.nuvio.app.features.livetv.SportsSheetTabs
-import com.nuvio.app.features.livetv.SportsStatsTab
-import com.nuvio.app.features.livetv.SportsTableTab
+import com.nuvio.app.features.livetv.SportsGamePages
 import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
 import com.nuvio.app.features.livetv.sheetTabs
 import kotlinx.coroutines.delay
@@ -68,15 +62,17 @@ internal fun PlayerMatchPanel(visible: Boolean, session: LiveTvSportsSession, on
             ) {
                 PlayerDialogButton(label = stringResource(Res.string.action_close), onClick = onDismiss)
             }
-            Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                SportsSheetHeader(event = event, follows = follows, nowMillis = nowMillis, isCompact = true)
-                if (tabs.size > 1) SportsSheetTabs(tabs = tabs, selected = tab ?: tabs.first(), onSelect = { tab = it })
-                when (tab) {
-                    LiveTvSportsSheetTab.Stats -> SportsStatsTab(event = event, hideScores = follows.hideScores)
-                    LiveTvSportsSheetTab.Table ->
-                        SportsTableTab(event = event, followedKeys = follows.teamKeys, hideScores = follows.hideScores)
-                    else -> Unit
-                }
+            tab?.let { selected ->
+                SportsGamePages(
+                    event = event,
+                    follows = follows,
+                    nowMillis = nowMillis,
+                    tabs = tabs,
+                    selected = selected,
+                    onSelect = { tab = it },
+                    isCompact = true,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

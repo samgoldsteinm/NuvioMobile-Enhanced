@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SportsFootball
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -222,7 +223,13 @@ internal fun SportsGameCard(event: LiveTvSportsEvent, hideScores: Boolean, modif
             }
         }
         if (event.competitors.size == 2) {
-            SportsMatchup(event = event, hideScores = hideScores, logoSize = 40.dp)
+            SportsMatchup(
+                event = event,
+                hideScores = hideScores,
+                logoSize = 40.dp,
+                belowTeam = { competitor -> SportsTeamRecord(event, competitor, hideScores) },
+            )
+            if (!hideScores) SportsSituation(event)
         } else {
             Text(
                 text = event.name,
@@ -236,6 +243,50 @@ internal fun SportsGameCard(event: LiveTvSportsEvent, hideScores: Boolean, modif
     }
 }
 
+/** A finished game already counts in the record, so the record would give the result away. */
+@Composable
+internal fun SportsTeamRecord(event: LiveTvSportsEvent, competitor: LiveTvSportsCompetitor, hideScores: Boolean) {
+    if (competitor.record == null || (hideScores && event.state != LiveTvSportsState.Upcoming)) return
+    Text(
+        text = competitor.record,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.nuvio.colors.textMuted,
+        maxLines = 1,
+    )
+}
+
+/** The next play in a football game, or the outs and runners in a baseball game. */
+@Composable
+internal fun SportsSituation(event: LiveTvSportsEvent, modifier: Modifier = Modifier.fillMaxWidth()) {
+    val situation = event.situation?.takeIf { event.state == LiveTvSportsState.Live && event.outdatedAtMillis == null } ?: return
+    Text(
+        text = situation.text ?: return,
+        modifier = modifier,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (situation.isRedZone) SportsLiveColor else MaterialTheme.nuvio.colors.textSecondary,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+private fun LiveTvSportsEvent.hasBall(competitor: LiveTvSportsCompetitor): Boolean =
+    league.category == LiveTvSportsCategory.Football && state == LiveTvSportsState.Live && outdatedAtMillis == null &&
+        competitor.teamId != null && situation?.teamId == competitor.teamId
+
+@Composable
+private fun SportsBall() {
+    Icon(
+        imageVector = Icons.Rounded.SportsFootball,
+        contentDescription = null,
+        tint = MaterialTheme.nuvio.colors.warning,
+        modifier = Modifier.size(14.dp),
+    )
+}
+
+private fun LiveTvSportsCompetitor.ranked(text: String): String = if (rank != null) "#$rank $text" else text
+
 private const val SHORT_SCORE_LENGTH = 3
 
 @Composable
@@ -244,6 +295,7 @@ internal fun SportsMatchup(
     hideScores: Boolean,
     logoSize: Dp,
     isLarge: Boolean = false,
+    onTeam: ((LiveTvSportsCompetitor) -> Unit)? = null,
     centerNote: (@Composable () -> Unit)? = null,
     belowTeam: (@Composable (LiveTvSportsCompetitor) -> Unit)? = null,
 ) {
@@ -253,7 +305,7 @@ internal fun SportsMatchup(
         !left.score.isNullOrBlank() && !right.score.isNullOrBlank()
     val isShort = maxOf(left.score.orEmpty().length, right.score.orEmpty().length) <= SHORT_SCORE_LENGTH
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        SportsMatchupTeam(left, logoSize, isLarge, showsScores && !isShort, Modifier.weight(1f), belowTeam)
+        SportsMatchupTeam(left, logoSize, isLarge, showsScores && !isShort, !hideScores && event.hasBall(left), Modifier.weight(1f), onTeam, belowTeam)
         Column(
             modifier = Modifier.widthIn(max = 170.dp).padding(start = 6.dp, end = 6.dp, top = if (isLarge) 10.dp else 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -273,7 +325,7 @@ internal fun SportsMatchup(
             )
             centerNote?.invoke()
         }
-        SportsMatchupTeam(right, logoSize, isLarge, showsScores && !isShort, Modifier.weight(1f), belowTeam)
+        SportsMatchupTeam(right, logoSize, isLarge, showsScores && !isShort, !hideScores && event.hasBall(right), Modifier.weight(1f), onTeam, belowTeam)
     }
 }
 
@@ -283,7 +335,9 @@ private fun SportsMatchupTeam(
     logoSize: Dp,
     isLarge: Boolean,
     showsScore: Boolean,
+    hasBall: Boolean,
     modifier: Modifier,
+    onTeam: ((LiveTvSportsCompetitor) -> Unit)?,
     below: (@Composable (LiveTvSportsCompetitor) -> Unit)?,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -292,15 +346,19 @@ private fun SportsMatchupTeam(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        SportsLogo(url = competitor.logoUrl, size = logoSize)
-        Text(
-            text = competitor.shortName.ifBlank { competitor.name },
-            style = if (isLarge) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium,
-            color = if (isLarge) tokens.colors.textPrimary else tokens.colors.textSecondary,
-            textAlign = TextAlign.Center,
-            maxLines = if (isLarge) 2 else 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val openTeam = if (onTeam != null && competitor.teamId != null) Modifier.clickable { onTeam(competitor) } else Modifier
+        SportsLogo(url = competitor.logoUrl, size = logoSize, modifier = openTeam)
+        Row(openTeam, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (hasBall) SportsBall()
+            Text(
+                text = competitor.ranked(competitor.shortName.ifBlank { competitor.name }),
+                style = if (isLarge) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium,
+                color = if (isLarge) tokens.colors.textPrimary else tokens.colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = if (isLarge) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (showsScore) {
             Text(
                 text = competitor.score.orEmpty(),
@@ -440,6 +498,7 @@ internal fun SportsEventRow(
                             hideScores = hideScores,
                         )
                     }
+                    if (!hideScores) SportsSituation(event, Modifier)
                 } else {
                     Text(
                         text = event.name,
@@ -534,7 +593,7 @@ private fun SportsCompetitorRow(
     ) {
         SportsLogo(url = competitor.logoUrl, size = 24.dp)
         Text(
-            text = competitor.name,
+            text = competitor.ranked(competitor.name),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
             color = textColor,
@@ -542,6 +601,7 @@ private fun SportsCompetitorRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!hideScores && event.hasBall(competitor)) SportsBall()
         if (isFollowed) {
             Icon(
                 imageVector = Icons.Rounded.Star,

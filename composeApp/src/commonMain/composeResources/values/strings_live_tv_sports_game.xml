@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_sports_game_overview">Overview</string>
+    <string name="live_tv_sports_game_plays">Plays</string>
+    <string name="live_tv_sports_game_players">Players</string>
+    <string name="live_tv_sports_game_this_game">This game</string>
+    <string name="live_tv_sports_game_season">Season stats</string>
+    <string name="live_tv_sports_game_recent">Recent games</string>
+    <string name="live_tv_sports_game_roster">All %1$s players</string>
+    <string name="live_tv_sports_game_win_chance">Win chance</string>
+    <string name="live_tv_sports_game_injuries">Injuries</string>
+    <string name="live_tv_sports_game_about">About</string>
+    <string name="live_tv_sports_game_age">Age</string>
+    <string name="live_tv_sports_game_height">Height</string>
+    <string name="live_tv_sports_game_weight">Weight</string>
+    <string name="live_tv_sports_game_birthplace">Born in</string>
+    <string name="live_tv_sports_game_country">Country</string>
+    <string name="live_tv_sports_game_college">College</string>
+    <string name="live_tv_sports_game_draft">Draft</string>
+    <string name="live_tv_sports_game_experience">Experience</string>
+    <string name="live_tv_sports_game_bats_throws">Bats / throws</string>
+    <string name="live_tv_sports_game_injury">Injury</string>
+    <string name="live_tv_sports_game_all_plays">All plays</string>
+    <string name="live_tv_sports_game_scoring">Scoring only</string>
+    <string name="live_tv_sports_game_show_all">Show all (%1$d)</string>
+    <string name="live_tv_sports_game_no_plays">No plays listed for this game.</string>
+    <string name="live_tv_sports_game_no_players">No players listed.</string>
+    <string name="live_tv_sports_game_no_profile">No information about this player.</string>
+</resources>

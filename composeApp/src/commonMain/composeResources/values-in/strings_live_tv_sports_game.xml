@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_sports_game_overview">Ringkasan</string>
+    <string name="live_tv_sports_game_plays">Jalannya laga</string>
+    <string name="live_tv_sports_game_players">Pemain</string>
+    <string name="live_tv_sports_game_this_game">Laga ini</string>
+    <string name="live_tv_sports_game_season">Statistik musim</string>
+    <string name="live_tv_sports_game_recent">Laga terakhir</string>
+    <string name="live_tv_sports_game_roster">Semua pemain %1$s</string>
+    <string name="live_tv_sports_game_win_chance">Peluang menang</string>
+    <string name="live_tv_sports_game_injuries">Cedera</string>
+    <string name="live_tv_sports_game_about">Profil</string>
+    <string name="live_tv_sports_game_age">Usia</string>
+    <string name="live_tv_sports_game_height">Tinggi</string>
+    <string name="live_tv_sports_game_weight">Berat</string>
+    <string name="live_tv_sports_game_birthplace">Tempat lahir</string>
+    <string name="live_tv_sports_game_country">Negara</string>
+    <string name="live_tv_sports_game_college">Kampus</string>
+    <string name="live_tv_sports_game_draft">Draft</string>
+    <string name="live_tv_sports_game_experience">Pengalaman</string>
+    <string name="live_tv_sports_game_bats_throws">Pukul / lempar</string>
+    <string name="live_tv_sports_game_injury">Cedera</string>
+    <string name="live_tv_sports_game_all_plays">Semua</string>
+    <string name="live_tv_sports_game_scoring">Hanya skor</string>
+    <string name="live_tv_sports_game_show_all">Tampilkan semua (%1$d)</string>
+    <string name="live_tv_sports_game_no_plays">Jalannya laga belum tersedia.</string>
+    <string name="live_tv_sports_game_no_players">Daftar pemain belum tersedia.</string>
+    <string name="live_tv_sports_game_no_profile">Belum ada informasi pemain ini.</string>
+</resources>
