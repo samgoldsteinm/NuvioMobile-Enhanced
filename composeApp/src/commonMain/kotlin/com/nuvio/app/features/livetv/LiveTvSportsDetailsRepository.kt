@@ -15,9 +15,10 @@ object LiveTvSportsDetailsRepository {
     private class Kept<T>(val value: T, val fetchedAtMillis: Long)
 
     private const val LOG_TAG = "LiveTvSports"
-    private const val DETAILS_BASE = "https://site.api.espn.com/apis/site/v2/sports"
-    private const val TABLE_BASE = "https://site.api.espn.com/apis/v2/sports"
-    private const val ATHLETE_BASE = "https://site.web.api.espn.com/apis/common/v3/sports"
+    // Not the address of the scores: that one starts to refuse after many requests, and took the game pages down with it.
+    private const val DETAILS_BASE = "${LiveTvSportsEspn.PAGES_HOST}/apis/site/v2/sports"
+    private const val TABLE_BASE = "${LiveTvSportsEspn.PAGES_HOST}/apis/v2/sports"
+    private const val ATHLETE_BASE = "${LiveTvSportsEspn.PAGES_HOST}/apis/common/v3/sports"
     private const val ROSTER_MAX_AGE_MILLIS = 6L * 60L * 60L * 1000L
     private const val LIVE_MAX_AGE_MILLIS = 45_000L
     private const val MAX_AGE_MILLIS = 15L * 60L * 1000L

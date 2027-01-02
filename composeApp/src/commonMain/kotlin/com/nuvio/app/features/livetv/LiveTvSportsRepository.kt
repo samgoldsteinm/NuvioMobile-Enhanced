@@ -54,12 +54,15 @@ object LiveTvSportsRepository {
     private const val MANUAL_REFRESH_FEEDBACK_MILLIS = 400L
     private const val SAVE_DELAY_MILLIS = 3_000L
     private const val SAVE_GAP_MILLIS = 3L * 60L * 1000L
+    /** ESPN starts to refuse when dozens of leagues are asked for at once. */
+    private const val REQUEST_GAP_MILLIS = 120L
     private const val MAX_KEPT_DAYS = 3
     private const val MAX_KEPT_TEAM_LISTS = 12
 
     private val refusedStatuses = setOf(403, 429, 503)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val requestPermits = Semaphore(6)
+    private val requestPermits = Semaphore(3)
+    private val paceLock = Mutex()
     private val publishLock = Mutex()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val espnHeaders = mapOf("Accept" to "application/json")
@@ -365,6 +368,7 @@ object LiveTvSportsRepository {
         lastDay: Long,
     ): Result<FetchedFeed> = requestPermits.withPermit {
         try {
+            if (!LiveTvSportsEspn.isPaused()) paceLock.withLock { delay(REQUEST_GAP_MILLIS) }
             Result.success(
                 when (league.feed) {
                     LiveTvSportsFeed.Cricket -> FetchedFeed(fetchCricket(league, dates.takeIf { firstDay == lastDay }))
