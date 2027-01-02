@@ -64,9 +64,15 @@ private fun countryCode(value: String): String? = when (value) {
 /** "CNN.us@HD" is "us" and "FailArmy.us@Poland", a feed made for another country, is "pl". */
 internal fun liveTvCountryOfEpgId(id: String?): String? {
     val lower = id?.trim()?.lowercase() ?: return null
-    return feedCountry(lower.substringAfter('@', ""))
-        ?: countryCode(lower.substringBefore('@').substringAfterLast('.', ""))
+    val ending = lower.substringBefore('@').substringAfterLast('.', "")
+    return feedCountry(lower.substringAfter('@', "")) ?: countryCode(ending) ?: liveTvNumberedCountry(ending)
 }
+
+/** Some guides number their countries: "CNN.us2" or "WABC.us_locals1". */
+internal fun liveTvNumberedCountry(ending: String): String? =
+    numberedCountry.find(ending)?.groupValues?.get(1)?.takeIf { it != "la" }?.let(::countryCode)
+
+private val numberedCountry = Regex("^([a-z]{2})(?:\\d|_[a-z]+\\d?)$")
 
 private fun feedCountry(feed: String): String? = when (feed) {
     // Standard definition, not Sudan.

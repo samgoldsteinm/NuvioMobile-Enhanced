@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_tv_find_guides">Find guides for my channels</string>
+    <string name="live_tv_find_guides_description">Checks free public TV guides and adds the ones that have your channels. Uses the language and region you chose.</string>
+    <string name="live_tv_find_guides_searching">Looking for guides…</string>
+    <string name="live_tv_find_guides_checking">Checking %1$s</string>
+    <string name="live_tv_find_guides_found">Guides added: %1$d. Channels that now have a guide: %2$d.</string>
+    <string name="live_tv_find_guides_complete">All your channels already have a guide.</string>
+    <string name="live_tv_find_guides_none">No free guide has your other channels.</string>
+    <string name="live_tv_find_guides_failed">The free guides could not be reached. Try again later.</string>
+</resources>

@@ -157,7 +157,7 @@ internal class LiveTvXmltvReader(
         idKeysByName.forEach { (name, keys) -> keysByName.getOrPut(name, ::LinkedHashSet) += keys }
         return LiveTvEpgGuide(
             programsByEpgKey = finalized,
-            epgKeysByName = keysByName.mapValues { (_, keys) -> keys.filter { it in finalized } }.filterValues { it.isNotEmpty() },
+            epgKeysByName = keysByName.mapValues { (_, keys) -> keys.filter { it in finalized }.sortedBy(::isWestCoastEpgKey) }.filterValues { it.isNotEmpty() },
             guideCountry = usualEpgCountry(keysWithPrograms).orEmpty(),
         )
     }

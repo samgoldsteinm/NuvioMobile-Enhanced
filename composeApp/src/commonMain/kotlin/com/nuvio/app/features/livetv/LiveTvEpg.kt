@@ -43,6 +43,9 @@ internal fun usualEpgCountry(epgKeys: Set<String>): String? {
     return countries.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value * 5 >= countries.size * 4 }?.key
 }
 
+/** "Bravo (Pacific)" has the name of Bravo, with every show three hours later. */
+internal fun isWestCoastEpgKey(key: String): Boolean = "pacific" in key || ".west" in key || "(west" in key
+
 private fun epgFeedOrder(key: String): Int = when (key.substringAfter('@', "")) {
     "", "sd", "hd" -> 0
     "east" -> 1
@@ -167,7 +170,7 @@ private val epgQualityTokens = setOf(
 internal fun epgIdNameCandidates(id: String): List<String> {
     val trimmed = id.trim().substringBefore('@')
     val suffix = trimmed.substringAfterLast('.', missingDelimiterValue = "")
-    val withoutCountry = if (suffix.length in 2..3 && suffix.all(Char::isLetter)) {
+    val withoutCountry = if (suffix.length in 2..3 && suffix.all(Char::isLetter) || liveTvNumberedCountry(suffix.lowercase()) != null) {
         trimmed.substringBeforeLast('.')
     } else {
         trimmed
