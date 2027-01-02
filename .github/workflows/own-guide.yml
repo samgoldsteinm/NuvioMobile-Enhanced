@@ -13,19 +13,21 @@ concurrency:
 
 jobs:
   ios:
-    name: ${{ matrix.part == 'ipa' && 'Build unsigned full Release IPA' || 'Test both players' }}
+    name: ${{ matrix.part == 'ipa' && 'Build unsigned full Release IPA' || matrix.part == 'quick' && 'Build quick test IPA' || 'Test both players' }}
     runs-on: xcode-27
     timeout-minutes: ${{ matrix.part == 'ipa' && 350 || 180 }}
-    # The tests and the IPA use one Mac each, at the same time. Neither stops the other.
+    # Each part uses its own Mac at the same time, and none stops another. The quick IPA skips the long
+    # Kotlin optimization, so it is ready much sooner but runs slower. Add "tests" when a player changes.
     strategy:
       fail-fast: false
       matrix:
-        part: [ipa, tests]
+        part: [ipa, quick]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       IOS_CONFIGURATION: Release
       NUVIO_IOS_PHASE_PROFILE: skip-both
+      KOTLIN_FRAMEWORK_BUILD_TYPE: ${{ matrix.part == 'quick' && 'debug' || 'release' }}
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
@@ -191,7 +193,7 @@ jobs:
 
       - name: Build unsigned full Release IPA
         id: ipa
-        if: matrix.part == 'ipa'
+        if: matrix.part != 'tests'
         run: |
           (
             while sleep 60; do
@@ -214,7 +216,7 @@ jobs:
           key: own-iphone-kotlin-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Summarize IPA
-        if: matrix.part == 'ipa'
+        if: matrix.part != 'tests'
         run: |
           configuration_slug="$(printf '%s' "${IOS_CONFIGURATION}" | tr '[:upper:]' '[:lower:]')"
           ipa_path="$(find build/ios-ipa -maxdepth 1 -type f -name "*-${configuration_slug}.ipa" -print -quit)"
@@ -238,7 +240,7 @@ jobs:
         if: always() && steps.ipa.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
-          name: nuvio-both-players-ipa-${{ github.sha }}
+          name: nuvio-${{ matrix.part == 'quick' && 'quick-test' || 'both-players' }}-ipa-${{ github.sha }}
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
           retention-days: 7
