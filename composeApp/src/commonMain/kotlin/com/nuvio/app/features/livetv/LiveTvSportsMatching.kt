@@ -1,6 +1,9 @@
 package com.nuvio.app.features.livetv
 
 import kotlin.math.abs
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 
 private const val MINUTE = 60_000L
 private const val HOUR = 60L * MINUTE
@@ -73,6 +76,39 @@ internal fun normalizeSportsName(value: String): String = sportsTokens(value).jo
 private fun padded(value: String): String = " $value "
 
 private fun hasPhrase(paddedText: String, phrase: String): Boolean = paddedText.contains(" $phrase ")
+
+private val broadcastNetworks = setOf("fox", "nbc", "abc", "cbs", "cw", "ion")
+private val notStationTokens = setOf(
+    "news", "business", "sports", "sport", "deportes", "soccer", "weather", "now", "plus", "network", "nation", "golazo", "hq",
+    "comedy", "vault", "lx", "home", "soul", "mystery", "mysteries", "crime", "dateline", "drama", "reality", "movies", "classics",
+    "series", "gold", "forever", "kids", "radio", "teleshow", "entertains", "local", "central", "universo", "story", "localish", "morning", "cnbc", "golf", "sn", "bravo", "syfy", "e", "one", "espanol", "español",
+    "australia", "india", "paraguay", "livenow", "sportstime", "masters", "qld", "tas", "vic", "nsw", "nt", "act",
+)
+
+/** "NBC 5 Chicago" shows what NBC shows, but "NBC Comedy Vault" and "ABC 20/20" do not. */
+internal fun isOfBroadcaster(paddedName: String, broadcaster: String): Boolean =
+    broadcaster !in broadcastNetworks || (" 20 20 " !in paddedName && paddedName.split(' ').none { it in notStationTokens })
+
+/** "Utah State" is not Utah. */
+internal fun isTeamNamed(paddedText: String, team: String): Boolean =
+    hasPhrase(paddedText, team) && (team.endsWith(" state") || !hasPhrase(paddedText, "$team state"))
+
+private val sportsMonths = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+private val namedSportsDate = Regex(" (${sportsMonths.joinToString("|")})[a-z]* (\\d{1,2}) ")
+
+/** Day, month, hour and minute at the end: "22 10 19 00". */
+private val numberedSportsDate = Regex(" (\\d{1,2}) (\\d{1,2}) \\d{2} \\d{2} $")
+
+/** Add-ons keep channels of games long past: "Bears Vs Lions @ Dec 13". */
+internal fun isNamedForAnotherDay(paddedName: String, startMillis: Long): Boolean {
+    val (month, day) = namedSportsDate.find(paddedName)?.let { sportsMonths.indexOf(it.groupValues[1]) + 1 to it.groupValues[2].toInt() }
+        ?: numberedSportsDate.find(paddedName)?.let { it.groupValues[2].toInt() to it.groupValues[1].toInt() }
+        ?: return false
+    // The add-on may count the day somewhere else.
+    return listOf(TimeZone.currentSystemDefault(), TimeZone.UTC)
+        .map { Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(it).date }
+        .none { it.month.ordinal + 1 == month && it.toString().takeLast(2).toInt() == day }
+}
 
 internal fun sportsTeamKeys(vararg names: String?): List<String> = names
     .filterNotNull()
@@ -173,12 +209,20 @@ internal class LiveTvSportsMatcher(
         guide.keys.forEach { score(it, 5) }
         if (event.competitors.size == 2) {
             val home = event.competitors[1].matchKeys
-            event.competitors[0].matchKeys.flatMap(::candidates).distinct()
-                .filter { index -> home.any { hasPhrase(names[index], it) } }
+            val away = event.competitors[0].matchKeys
+            away.flatMap(::candidates).distinct()
+                .filter { index -> home.any { isTeamNamed(names[index], it) } && away.any { isTeamNamed(names[index], it) } && !isNamedForAnotherDay(names[index], event.startMillis) }
                 .forEach { score(it, 4) }
         }
+        // A channel for one team, such as "NBA Cleveland Cavaliers". One word alone is too often something else.
+        // ESPN writes "LA Clippers", lists write "Los Angeles Clippers".
+        event.competitors.map { normalizeSportsName(it.name) }.filter { ' ' in it }
+            .flatMap { listOf(it, it.replace(Regex("^la "), "los angeles ")).distinct() }.forEach { team ->
+            val own = setOf(padded(team), padded(normalizeSportsName("${event.league.label} $team")))
+            candidates(team).filter { names[it] in own }.forEach { score(it, 4) }
+        }
         event.broadcasts.map(::normalizeSportsName).filter { it.length >= 3 }.distinct().forEach { broadcaster ->
-            candidates(broadcaster).forEach { index -> score(index, if (names[index] == padded(broadcaster)) 3 else 2) }
+            candidates(broadcaster).filter { isOfBroadcaster(names[it], broadcaster) }.forEach { index -> score(index, if (names[index] == padded(broadcaster)) 3 else 2) }
         }
         event.league.channelKeywords.map(::normalizeSportsName).forEach { keyword ->
             candidates(keyword).forEach { score(it, 1) }

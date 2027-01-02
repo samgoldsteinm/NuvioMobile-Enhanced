@@ -24,6 +24,7 @@
     <string name="live_tv_categories_no_matches">No matching categories</string>
     <string name="live_tv_language_search_placeholder">Search languages</string>
     <string name="live_tv_language_no_matches">No matching languages</string>
+    <string name="live_tv_channel_opening">Opening %1$s…</string>
     <string name="live_tv_channel_no_source">Nothing to play for %1$s right now</string>
     <string name="live_tv_channel_next_source">That source isn’t working. Trying %1$s</string>
 </resources>

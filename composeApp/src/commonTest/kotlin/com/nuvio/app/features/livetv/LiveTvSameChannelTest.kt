@@ -79,7 +79,7 @@ class LiveTvSameChannelTest {
     @Test
     fun nextGoesThroughEverySourceOnce() = runTest {
         val shown = listOf(channel("sd", "CBS SD"), channel("dead", "CBS 4K"), channel("slow", "CBS FHD", addon = true), channel("hd", "CBS HD", addon = true)).mergedLiveTvChannels().channels.single()
-        val session = LiveTvChannelSession(shown, emptySet(), emptySet()) { source ->
+        val session = LiveTvChannelSession(shown, emptySet(), emptySet(), backgroundScope) { source ->
             when (source.id) {
                 "dead" -> error("gone")
                 "slow" -> { delay(10_000); listOf(ready(source, "late")) }
@@ -88,12 +88,12 @@ class LiveTvSameChannelTest {
             }
         }
         val played = generateSequence { Unit }.take(0).toMutableList<Any>()
-        val first = session.next(waitForSlow = false)
+        val first = session.next()
         assertEquals("one", first?.playable?.streamUrl)
         assertEquals("sd", first?.playable?.id)
         assertEquals("CBS SD", first?.playable?.name)
         assertTrue(session.hasSwitched)
-        while (true) played += session.next(waitForSlow = true)?.playable?.streamUrl ?: break
+        while (true) played += session.next()?.playable?.streamUrl ?: break
         assertEquals(listOf<Any>("two", "url:sd", "late"), played)
         assertFalse(session.hasNext)
         session.restart()
@@ -102,11 +102,25 @@ class LiveTvSameChannelTest {
 
     @Test
     fun aSingleSourceIsNotOfferedAgain() = runTest {
-        val session = LiveTvChannelSession(channel("only", "CBS"), emptySet(), emptySet()) { listOf(ready(it, "one")) }
-        assertEquals("one", session.next(waitForSlow = true)?.playable?.streamUrl)
+        val session = LiveTvChannelSession(channel("only", "CBS"), emptySet(), emptySet(), backgroundScope) { listOf(ready(it, "one")) }
+        assertEquals("one", session.next()?.playable?.streamUrl)
         session.restart()
         assertFalse(session.hasNext)
         assertFalse(session.hasSwitched)
+    }
+
+    @Test
+    fun aSlowAddonIsAskedOnceAndASilentAddressComesLast() = runTest {
+        var asked = 0
+        val shown = listOf(channel("slow", "CBS FHD", addon = true), channel("sd", "CBS SD")).mergedLiveTvChannels().channels.single()
+        val session = LiveTvChannelSession(shown, emptySet(), emptySet(), backgroundScope, answers = { it.playable.streamUrl != "silent" }) { source ->
+            if (source.id == "sd") return@LiveTvChannelSession listOf(ready(source, "first"))
+            asked++
+            delay(12_000)
+            listOf(ready(source, "silent"), ready(source, "second"))
+        }
+        assertEquals(listOf<String?>("first", "second", "silent", null), List(4) { session.next()?.playable?.streamUrl })
+        assertEquals(1, asked)
     }
 
     private fun ready(source: LiveTvChannel, url: String) = LiveTvReadySource(source.id, "x", source.copy(streamUrl = url))

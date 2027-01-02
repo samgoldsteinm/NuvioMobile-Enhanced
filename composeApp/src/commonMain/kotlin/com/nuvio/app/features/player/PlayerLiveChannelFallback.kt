@@ -55,7 +55,7 @@ internal fun PlayerScreenRuntime.tryNextLiveChannelSource(message: String?, hasF
     val failedSource = session.current
     if (hasFailed) errorMessage = null
     liveChannelFallbackJob = scope.launch {
-        val next = session.next(waitForSlow = true)
+        val next = session.next()
         // The user picked another channel meanwhile.
         if (activeSourceUrl != failedUrl || liveChannelSession !== session) return@launch
         if (next == null) {

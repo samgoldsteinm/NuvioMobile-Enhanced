@@ -3,6 +3,7 @@ package com.nuvio.app.features.livetv
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.httpGetText
+import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.player.PlaybackDrm
 import com.nuvio.app.features.player.PlaybackDrmRegistry
 import com.nuvio.app.features.player.parseKodiDrm
@@ -462,10 +463,18 @@ object LiveTvRepository {
      * The best source of a channel, under the channel's own name. The player takes the next one from
      * [LiveTvChannelSessions] when it fails. Null when no source gives an address in time.
      */
-    suspend fun prepareToOpen(channel: LiveTvChannel, waitForSlow: Boolean = false): LiveTvChannel? {
-        val session = LiveTvChannelSession(channel, workedSourceIds(), failedSourceIds(), ::readySources)
+    suspend fun prepareToOpen(channel: LiveTvChannel): LiveTvChannel? {
+        val session = LiveTvChannelSession(channel, workedSourceIds(), failedSourceIds(), answers = ::sourceAnswers, prepare = ::readySources)
         LiveTvChannelSessions.remember(session)
-        return session.next(waitForSlow)?.playable
+        return session.next()?.playable
+    }
+
+    private suspend fun sourceAnswers(source: LiveTvReadySource): Boolean {
+        val channel = source.playable
+        val isPlaylist = isPlaylistAddress(channel.streamUrl)
+        if (!isPlaylist && channel.addon == null) return true
+        val answer = httpRequestRaw(if (isPlaylist) "GET" else "HEAD", channel.streamUrl, channel.headers, body = "")
+        return isLiveAnswer(answer.status, if (isPlaylist) answer.body else null)
     }
 
     private suspend fun readySources(source: LiveTvChannel): List<LiveTvReadySource> {

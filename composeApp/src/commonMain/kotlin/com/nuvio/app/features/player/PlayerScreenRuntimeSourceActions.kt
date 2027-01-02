@@ -384,7 +384,7 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     resetSportsFallback()
     scope.launch {
-        val playableChannel = LiveTvRepository.prepareToOpen(channel, waitForSlow = true)
+        val playableChannel = LiveTvRepository.prepareToOpen(channel)
         if (playableChannel == null) {
             NuvioToastController.show(getString(Res.string.live_tv_channel_no_source, channel.shownName))
             return@launch

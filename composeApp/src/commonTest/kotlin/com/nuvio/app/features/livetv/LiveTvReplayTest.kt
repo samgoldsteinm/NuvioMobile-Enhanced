@@ -78,6 +78,45 @@ class LiveTvReplayTest {
         }
 
     @Test
+    fun otherChannelsOfANetworkAreNotItsStations() {
+        assertEquals(true, isOfBroadcaster(" nbc 5 chicago ", "nbc"))
+        assertEquals(false, isOfBroadcaster(" nbc comedy vault ", "nbc"))
+        assertEquals(false, isOfBroadcaster(" abc 20 20 ", "abc"))
+        assertEquals(false, isOfBroadcaster(" nbc cnbc ", "nbc"))
+        assertEquals(true, isOfBroadcaster(" cnbc ", "cnbc"))
+        assertEquals(true, isOfBroadcaster(" nbc sports chicago ", "nbc sports"))
+    }
+
+    @Test
+    fun channelsNamedForAnotherDayAreLeftOut() {
+        val start = 1_798_902_000_000L // 2 January 2027, 15:00 UTC
+        assertEquals(false, isNamedForAnotherDay(" bears vs lions jan 2 10 00 am ", start))
+        assertEquals(false, isNamedForAnotherDay(" bears vs lions ", start))
+        assertEquals(false, isNamedForAnotherDay(" bears vs lions 2 1 15 00 ", start))
+        assertEquals(true, isNamedForAnotherDay(" bears vs lions dec 13 14 30 pm ", start))
+        assertEquals(true, isNamedForAnotherDay(" bears vs lions 22 10 19 00 ", start))
+    }
+
+    @Test
+    fun channelsOfTheTwoTeamsAreFound() {
+        val game = event.copy(
+            league = liveTvSportsLeagues.first { it.label == "NBA" },
+            state = LiveTvSportsState.Upcoming,
+            competitors = listOf(competitor("Cleveland Cavaliers", "Cavaliers"), competitor("Charlotte Hornets", "Hornets")),
+            broadcasts = emptyList(),
+        )
+        val names = listOf("\uD83C\uDFC0 NBA Cleveland Cavaliers", "Charlotte Hornets", "Cleveland Browns", "Charlotte News")
+        val channels = names.map { LiveTvChannel(id = it, name = it, streamUrl = it) }
+        val found = LiveTvSportsMatcher(channels, emptyMap()).match(listOf(game)).getValue(game.key).map { it.channel.name }
+        assertEquals(names.take(2).toSet(), found.toSet())
+        val clippers = game.copy(competitors = listOf(competitor("LA Clippers", "Clippers"), competitor("Charlotte Hornets", "Hornets")))
+        val inLa = LiveTvSportsMatcher(listOf(LiveTvChannel(id = "c", name = "Los Angeles Clippers", streamUrl = "c")), emptyMap())
+        assertEquals(1, inLa.match(listOf(clippers)).getValue(clippers.key).size)
+        assertEquals(false, isTeamNamed(" utah state vs boise ", "utah"))
+        assertEquals(true, isTeamNamed(" utah state vs boise ", "utah state"))
+    }
+
+    @Test
     fun catchupLinksFollowTheProvider() {
         assertEquals(
             "http://host:80/timeshift/user/pass/120/2026-12-28:12-30/55.ts",

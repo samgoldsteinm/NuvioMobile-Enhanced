@@ -235,7 +235,10 @@ import com.nuvio.app.navigation.*
 import com.nuvio.app.core.ui.glass.nuvioBackdropSource
 import com.nuvio.app.core.ui.glass.rememberNuvioBackdrop
 import com.nuvio.app.features.servers.ServerRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1648,11 +1651,23 @@ internal fun MainAppContent(
                 startFromBeginning = true,
             )
         }
+        val liveTvOpening = remember { arrayOfNulls<Job>(1) }
         val onLiveTvChannelClick: (LiveTvChannel) -> Unit = { channel ->
-            coroutineScope.launch {
-                val playableChannel = runCatching {
+            liveTvOpening[0]?.cancel()
+            liveTvOpening[0] = coroutineScope.launch {
+                val notice = launch {
+                    delay(700)
+                    NuvioToastController.show(getString(Res.string.live_tv_channel_opening, channel.shownName))
+                }
+                val playableChannel = try {
                     LiveTvRepository.prepareToOpen(channel)
-                }.getOrNull()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    notice.cancel()
+                }
                 if (playableChannel == null) {
                     val addonSource = channel.sources.firstNotNullOfOrNull { it.asAddonEvent() }
                     if (addonSource != null) {
