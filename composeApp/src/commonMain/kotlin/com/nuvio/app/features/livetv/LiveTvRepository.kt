@@ -644,7 +644,8 @@ object LiveTvRepository {
         ensureLoaded()
         val normalized = url.trim()
         if (normalized.isBlank()) return
-        val current = _uiState.value.epgSources
+        // Adding the address of a removed playlist guide brings it back.
+        val current = _uiState.value.epgSources.filterNot { it.isRemovedPlaylistGuide && it.url.equals(normalized, ignoreCase = true) }
         if (current.any { it.url.equals(normalized, ignoreCase = true) }) return
         val source = LiveTvEpgSource(
             id = stableEpgSourceId(normalized, current.size),
@@ -708,7 +709,46 @@ object LiveTvRepository {
 
     fun removeEpgSource(sourceId: String) {
         ensureLoaded()
-        updateEpgSources(_uiState.value.epgSources.filterNot { it.id == sourceId })
+        val current = _uiState.value.epgSources
+        val removed = current.firstOrNull { it.id == sourceId } ?: return
+        val rest = current - removed
+        // A playlist can name the same guide, and removed has to mean gone.
+        updateEpgSources(if (removed.url in detectedEpgUrls) rest + removedPlaylistGuide(removed.url, removed.name) else rest)
+    }
+
+    private val _playlistGuides = MutableStateFlow<List<LiveTvPlaylistGuide>>(emptyList())
+
+    /** The guides that came with the playlists and portals, also the removed ones. */
+    val playlistGuides: StateFlow<List<LiveTvPlaylistGuide>> = _playlistGuides.asStateFlow()
+
+    private val _guideUses = MutableStateFlow<Map<String, LiveTvGuideUse>>(emptyMap())
+
+    /** What each guide is worth, by its address or [LiveTvPlaylistGuide.key]. A guide that is still loading is not in it. */
+    val guideUses: StateFlow<Map<String, LiveTvGuideUse>> = _guideUses.asStateFlow()
+
+    fun setPlaylistGuideRemoved(guide: LiveTvPlaylistGuide, isRemoved: Boolean) {
+        ensureLoaded()
+        val rest = _uiState.value.epgSources.filterNot { it.isRemovedPlaylistGuide && it.url == guide.key }
+        updateEpgSources(if (isRemoved) rest + removedPlaylistGuide(guide.key, guide.name) else rest)
+    }
+
+    private fun removedPlaylistGuide(key: String, name: String) =
+        LiveTvEpgSource(id = "off:${key.hashCode().toUInt().toString(16)}", name = name, url = key, isEnabled = false)
+
+    private fun findPlaylistGuides(state: LiveTvUiState): List<LiveTvPlaylistGuide> {
+        if (!state.isEpgAutoDetectEnabled) return emptyList()
+        val removed = state.epgSources.filter { it.isRemovedPlaylistGuide }.mapTo(HashSet()) { it.url }
+        // One address is one guide, also when the user added it as well.
+        val own = state.epgSources.filterNot { it.isRemovedPlaylistGuide }.mapTo(HashSet()) { it.url }
+        return buildList {
+            detectedEpgUrls.distinct().filter { it !in own }.forEach { add(LiveTvPlaylistGuide(it, epgSourceNameFromUrl(it), it in removed)) }
+            if (state.xtreamSettings.isConfigured && state.xtreamSettings.isEnabled && xtreamEpgUrl(state.xtreamSettings) !in own) {
+                add(LiveTvPlaylistGuide(XTREAM_GUIDE_KEY, "Xtream", XTREAM_GUIDE_KEY in removed))
+            }
+            if (state.stalkerSettings.isConfigured && state.stalkerSettings.isEnabled) {
+                add(LiveTvPlaylistGuide(STALKER_GUIDE_KEY, "Stalker Portal", STALKER_GUIDE_KEY in removed))
+            }
+        }
     }
 
     fun setEpgSourceEnabled(sourceId: String, isEnabled: Boolean) {
@@ -730,9 +770,13 @@ object LiveTvRepository {
         ensureLoaded()
         val state = _uiState.value
         val requests = buildEpgRequests(state)
+        _playlistGuides.value = findPlaylistGuides(state)
         epgJob?.cancel()
         epgGuideCache.keys.retainAll(requests.map { it.cacheKey }.toSet())
+        val keys = requests.mapTo(HashSet()) { it.guideKey }
+        _guideUses.value = _guideUses.value.filterKeys(keys::contains)
         if (state.channels.isEmpty() || requests.isEmpty()) {
+            _guideUses.value = emptyMap()
             _uiState.value = state.copy(
                 epgPrograms = emptyMap(),
                 isEpgLoading = false,
@@ -754,7 +798,8 @@ object LiveTvRepository {
             val wanted = withContext(Dispatchers.Default) { LiveTvWantedPrograms(state.channels) }
             val turns = Semaphore(EPG_GUIDES_AT_ONCE)
             val nowMillis = Clock.System.now().toEpochMilliseconds()
-            val guides = mutableListOf<LiveTvEpgGuide>()
+            val guides = mutableListOf<Pair<String, LiveTvEpgGuide>>()
+            val failedUses = mutableMapOf<String, LiveTvGuideUse>()
             val failedGuideNames = mutableListOf<String>()
             val results = requests.map { request ->
                 val cached = epgGuideCache[request.cacheKey]
@@ -771,17 +816,22 @@ object LiveTvRepository {
                         if (epgGuideCache[request.cacheKey]?.guide !== guide) {
                             epgGuideCache[request.cacheKey] = LiveTvCachedEpgGuide(guide, nowMillis, wanted)
                         }
-                        guides += guide
+                        guides += request.guideKey to guide
                     },
                     onFailure = { error ->
                         if (error is CancellationException) throw error
                         failedGuideNames += request.label
+                        failedUses[request.guideKey] = LiveTvGuideUse(isFailed = true)
                         log.w(error) { "Failed to load live TV guide ${request.label}" }
                     },
                 )
             }
             val channels = _uiState.value.channels
-            val programs = withContext(Dispatchers.Default) { matchEpgToChannels(channels, guides) }
+            val (programs, uses) = withContext(Dispatchers.Default) {
+                val matched = matchEpgToChannels(channels, guides.map { it.second })
+                matched to liveTvGuideUses(channels, guides, matched) + failedUses
+            }
+            _guideUses.value = uses
             _uiState.value = _uiState.value.copy(
                 epgPrograms = programs,
                 isEpgLoading = false,
@@ -792,10 +842,9 @@ object LiveTvRepository {
                 },
             )
             if (programs.isNotEmpty()) {
-                restoredEpg = LiveTvCachedEpg(epgSignature, nowMillis, programs)
-                withContext(Dispatchers.Default) {
-                    LiveTvCacheStore.saveEpg(epgSignature, nowMillis, programs)
-                }
+                val saved = LiveTvCachedEpg(epgSignature, nowMillis, programs, uses)
+                restoredEpg = saved
+                withContext(Dispatchers.Default) { LiveTvCacheStore.saveEpg(saved) }
             }
         }
     }
@@ -808,6 +857,7 @@ object LiveTvRepository {
         if (requests.isEmpty()) return false
         if (restored.signature != liveTvEpgSignature(state, requests) + addonChannelsKey) return false
         if (Clock.System.now().toEpochMilliseconds() - restored.savedAtMillis >= LIVE_TV_EPG_CACHE_TTL_MILLIS) return false
+        _guideUses.value = restored.guideUses
         _uiState.value = state.copy(
             epgPrograms = restored.programs,
             isEpgLoading = false,
@@ -818,24 +868,30 @@ object LiveTvRepository {
 
     private fun buildEpgRequests(state: LiveTvUiState): List<LiveTvEpgRequest> {
         val urls = linkedMapOf<String, String>()
+        var xtreamUrl: String? = null
         val (found, own) = state.epgSources.filter { it.isEnabled }.partition { it.isFound }
         own.forEach { source -> urls.getOrPut(source.url) { source.name } }
+        // Turned off is off, also for a playlist that names the same guide.
+        val off = state.epgSources.filterNot { it.isEnabled }.mapTo(HashSet()) { it.url }
         if (state.isEpgAutoDetectEnabled) {
-            detectedEpgUrls.forEach { url -> urls.getOrPut(url) { epgSourceNameFromUrl(url) } }
-            if (state.xtreamSettings.isConfigured && state.xtreamSettings.isEnabled) {
-                urls.getOrPut(xtreamEpgUrl(state.xtreamSettings)) { "Xtream" }
+            detectedEpgUrls.filter { it !in off }.forEach { url -> urls.getOrPut(url) { epgSourceNameFromUrl(url) } }
+            if (state.xtreamSettings.isConfigured && state.xtreamSettings.isEnabled && XTREAM_GUIDE_KEY !in off) {
+                xtreamUrl = xtreamEpgUrl(state.xtreamSettings).takeIf { it !in off && it !in urls }
+                xtreamUrl?.let { urls[it] = "Xtream" }
             }
         }
         found.forEach { source -> urls.getOrPut(source.url) { source.name } }
         return buildList {
             urls.forEach { (url, label) ->
-                add(LiveTvEpgRequest(cacheKey = "xmltv:$url", label = label) { nowMillis, wanted -> fetchXmltvGuide(url, nowMillis, wanted) })
+                val guideKey = if (url == xtreamUrl) XTREAM_GUIDE_KEY else url
+                add(LiveTvEpgRequest(cacheKey = "xmltv:$url", guideKey = guideKey, label = label) { nowMillis, wanted -> fetchXmltvGuide(url, nowMillis, wanted) })
             }
             val stalkerSettings = state.stalkerSettings
-            if (state.isEpgAutoDetectEnabled && stalkerSettings.isConfigured && stalkerSettings.isEnabled) {
+            if (state.isEpgAutoDetectEnabled && stalkerSettings.isConfigured && stalkerSettings.isEnabled && STALKER_GUIDE_KEY !in off) {
                 add(
                     LiveTvEpgRequest(
                         cacheKey = "stalker:${stalkerSettings.portalUrl}:${stalkerSettings.macAddress}",
+                        guideKey = STALKER_GUIDE_KEY,
                         label = "Stalker Portal",
                     ) { nowMillis, _ ->
                         fetchStalkerEpgGuide(
@@ -971,6 +1027,8 @@ private fun LiveTvChannel.guideWish() = LiveTvGuideWish(
 )
 
 private const val EPG_GUIDES_AT_ONCE = 2
+private const val XTREAM_GUIDE_KEY = "xtream:"
+private const val STALKER_GUIDE_KEY = "stalker:"
 private const val LIVE_TV_EPG_CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L
 
 private fun liveTvEpgSignature(state: LiveTvUiState, requests: List<LiveTvEpgRequest>): String =
@@ -985,6 +1043,8 @@ internal data class LiveTvCachedEpgGuide(
 
 internal class LiveTvEpgRequest(
     val cacheKey: String,
+    /** The key in [LiveTvRepository.guideUses]. */
+    val guideKey: String,
     val label: String,
     val load: suspend (Long, LiveTvWantedPrograms) -> LiveTvEpgGuide,
 )

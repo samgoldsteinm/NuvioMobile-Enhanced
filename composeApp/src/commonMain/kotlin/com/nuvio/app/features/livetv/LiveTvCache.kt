@@ -89,6 +89,7 @@ private data class CachedLiveTvEpgIndex(
     val savedAtMillis: Long,
     val parts: Int,
     val listOfChannel: Map<String, Int> = emptyMap(),
+    val guideUses: Map<String, LiveTvGuideUse> = emptyMap(),
 )
 
 @Serializable
@@ -108,6 +109,7 @@ internal class LiveTvCachedEpg(
     val signature: String,
     val savedAtMillis: Long,
     val programs: Map<String, List<LiveTvEpgProgram>>,
+    val guideUses: Map<String, LiveTvGuideUse> = emptyMap(),
 )
 
 internal object LiveTvCacheStore {
@@ -193,10 +195,11 @@ internal object LiveTvCacheStore {
                 }
             }
         }
-        LiveTvCachedEpg(index.signature, index.savedAtMillis, index.listOfChannel.mapValues { (_, list) -> lists[list] })
+        LiveTvCachedEpg(index.signature, index.savedAtMillis, index.listOfChannel.mapValues { (_, list) -> lists[list] }, index.guideUses)
     }.getOrNull()
 
-    fun saveEpg(signature: String, savedAtMillis: Long, programs: Map<String, List<LiveTvEpgProgram>>) {
+    fun saveEpg(epg: LiveTvCachedEpg) {
+        val (signature, savedAtMillis, programs) = Triple(epg.signature, epg.savedAtMillis, epg.programs)
         runCatching {
             AppFileCache.write(OldEpgCachePath, "")
             // Several channels can have the same programs, which are saved once.
@@ -221,7 +224,7 @@ internal object LiveTvCacheStore {
                 if (waiting.sumOf { it.size } >= EpgPartPrograms) writePart()
             }
             if (waiting.isNotEmpty()) writePart()
-            AppFileCache.write(EpgCachePath, liveTvCacheJson.encodeToString(CachedLiveTvEpgIndex(signature, savedAtMillis, parts, listOfChannel)))
+            AppFileCache.write(EpgCachePath, liveTvCacheJson.encodeToString(CachedLiveTvEpgIndex(signature, savedAtMillis, parts, listOfChannel, epg.guideUses)))
         }
     }
 }

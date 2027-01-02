@@ -59,6 +59,15 @@ class LiveTvSportsGameTest {
     }
 
     @Test
+    fun aRunOnAWildPitchIsListedOnce() {
+        fun run(type: String, text: String, away: Int) =
+            """{"type":{"text":"$type"},"text":"$text","scoringPlay":true,"awayScore":$away,"homeScore":1,"period":{"type":"Top","number":6}}"""
+        val root = json("""{"plays":[${run("Wild Pitch", "Bolte scored on wild pitch.", 1)},${run("Play Result", "Bolte scored.", 1)},${run("Play Result", "Heim homered.", 2)}]}""")
+        val plays = parseEspnPlays(root, LiveTvSportsCategory.Baseball, isHome).single().plays
+        assertEquals(listOf("Heim homered.", "Bolte scored on wild pitch."), plays.map { it.text })
+    }
+
+    @Test
     fun rosterIsGroupedAndSortedByNumber() {
         val grouped = parseEspnRoster(json("""{"athletes":[{"position":"specialTeam","items":[{"id":"1","displayName":"B","jersey":"9"},{"id":"2","displayName":"A","jersey":"4"}]},
             {"position":"offense","items":[]}]}"""))
